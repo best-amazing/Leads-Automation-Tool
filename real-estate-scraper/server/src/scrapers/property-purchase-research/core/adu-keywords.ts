@@ -52,6 +52,7 @@ export const ADU_KEYWORDS = [
   "private entrance",
   "private studio",
   "private apartment",
+  "kitchenette",
   "same lot",
   "in one lot",
   "in one parcel",
@@ -133,9 +134,9 @@ export const STATE_ZIP_PREFIXES: Record<string, string[]> = {
   IN: ["46"], // Indianapolis
   WI: ["53"], // Milwaukee
   IA: ["50", "52"], // Waterloo, Des Moines (50) · Cedar Rapids (52)
-  IL: ["60"], // Chicago area
+  IL: ["60", "62"], // Chicago area (60) · Springfield (62)
   KY: ["402", "405", "421"], // Louisville (402) · Lexington (405) · Bowling Green (421)
-  MI: ["482", "490"], // Detroit (482) · Kalamazoo (490)
+  MI: ["482", "481", "480", "483", "490"], // Detroit (482, 481, 480, 483) · Kalamazoo (490)
   PA: ["15"], // Pittsburgh
   MO: ["63", "64"], // St. Louis (63) · Kansas City (64)
   NE: ["68"], // Omaha

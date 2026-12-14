@@ -98,10 +98,15 @@ function block(indent: string, source: string, keys: string[]): string {
   console.log(`${main.title}: ${main.rows} listings → ${main.keys.length} keys (sheet + DB)`);
   console.log(`${strict.title}: ${strict.rows} listings → ${strict.keys.length} keys (sheet + DB)`);
 
-  const folders: Array<[string, typeof main]> = [["tool1", main], ["tool2-under200k", strict]];
-  for (const [folder, tab] of folders) {
+  // [folder, tab, only these files (all .js when omitted)]
+  const folders: Array<[string, typeof main, string[]?]> = [
+    ["tool1", main],
+    ["tool2-under200k", strict],
+    ["tools", strict, ["zillow-tab2-checker.js"]],
+  ];
+  for (const [folder, tab, only] of folders) {
     const dir = path.join(__dirname, "console", folder);
-    for (const name of fs.readdirSync(dir).filter((f) => f.endsWith(".js")).sort()) {
+    for (const name of fs.readdirSync(dir).filter((f) => f.endsWith(".js") && (!only || only.includes(f))).sort()) {
       const file = path.join(dir, name);
       const src = fs.readFileSync(file, "utf8");
       const a = src.indexOf(START);

@@ -66,6 +66,7 @@ import { getProxyRotator }              from "../../utils/proxy-rotator";
 import {
   parseRealtorGraphQL,
   parseRealtorDetailGraphQL,
+  extractDetailDescription,
   MAX_DAYS_OLD,
 } from "./realtor.parser";
 import { config } from "../../config";
@@ -593,12 +594,16 @@ function buildSearchQuery(params: SearchParams, offset: number): string {
   });
 }
 
-function buildDetailQuery(propertyId: string): string {
+function buildDetailQuery(
+  propertyId: string,
+  includeDescription: boolean = true,
+): string {
   return JSON.stringify({
     query: `
       query PropertyDetails($property_id: ID!) {
         property(id: $property_id) {
           property_id
+          ${includeDescription ? "description { text }" : ""}
           estimates {
             estimate
             estimate_high
@@ -1004,11 +1009,11 @@ async function attachEstimates(
   if (!FETCH_ESTIMATES || listings.length === 0) return;
 
   logger.info(
-    `[realtor] Fetching estimates for ${listings.length} listing(s) ` +
-    `(concurrency=${DETAIL_CONCURRENCY})…`
+    `[realtor] Fetching details (estimate + full description) for ` +
+    `${listings.length} listing(s) (concurrency=${DETAIL_CONCURRENCY})…`
   );
 
-  let hit = 0, miss = 0;
+  let hit = 0, miss = 0, descHit = 0;
 
   for (let i = 0; i < listings.length; i += DETAIL_CONCURRENCY) {
     const batch = listings.slice(i, i + DETAIL_CONCURRENCY);
@@ -1018,9 +1023,25 @@ async function attachEstimates(
         const propId = (listing as any)._realtorPropertyId as string | undefined;
         if (!propId) { miss++; return; }
 
-        const body = buildDetailQuery(propId);
-        const data = await graphqlPost(body, searchUrl);
+        let data = await graphqlPost(buildDetailQuery(propId), searchUrl);
         if (!data) { miss++; return; }
+
+        // If the description field is not supported by this schema, retry
+        // without it so estimates still work.
+        if (data.errors && !data.data?.property) {
+          logger.debug(
+            `[realtor] Detail query with description failed for ${propId} — ` +
+            `retrying without description`
+          );
+          data = await graphqlPost(buildDetailQuery(propId, false), searchUrl);
+          if (!data) { miss++; return; }
+        }
+
+        const detailDesc = extractDetailDescription(data);
+        if (detailDesc && detailDesc.length > (listing.description?.length ?? 0)) {
+          listing.description = detailDesc;
+          descHit++;
+        }
 
         const est = parseRealtorDetailGraphQL(data, listing.address ?? propId);
         if (est) {
@@ -1047,7 +1068,10 @@ async function attachEstimates(
     }
   }
 
-  logger.info(`[realtor] Estimates: ${hit} found, ${miss} missing / ${listings.length}`);
+  logger.info(
+    `[realtor] Details: ${hit} estimates, ${descHit} full descriptions, ` +
+    `${miss} missing / ${listings.length}`
+  );
 }
 
 // ── Scraper ───────────────────────────────────────────────────────────────────

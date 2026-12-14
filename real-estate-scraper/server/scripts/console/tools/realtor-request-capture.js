@@ -22,7 +22,9 @@
       return console;
     }
   })();
-  const MATCH = /graphql|hulk|search|rdc_/i;
+  const WANT = /graphql|hulk|search|rdc_|suggest|autocomplete|parser|lookup/i;
+  const IGNORE = /\/collect|analytics|googlead|doubleclick|gtm-tagging|\.js(\?|$)/i;
+  const MATCH = { test: (u) => WANT.test(u) && !IGNORE.test(u) };
   const SECRET = /cookie|authorization|token|kpsdk|x-csrf/i;
   const captured = (window.__realtorCaptured = window.__realtorCaptured ?? []);
 
@@ -78,7 +80,7 @@
     };
   }
 
-  const earlier = performance.getEntriesByType("resource").map((e) => e.name).filter((u) => MATCH.test(u) && u.startsWith(location.origin));
+  const earlier = performance.getEntriesByType("resource").map((e) => e.name).filter((u) => MATCH.test(u));
   out.log("[capture] Search requests this page already made (URLs only):", [...new Set(earlier)]);
   out.log("[capture] Listening — now change a filter or page so the site searches again, then run copy(window.__realtorCaptured).");
 })();

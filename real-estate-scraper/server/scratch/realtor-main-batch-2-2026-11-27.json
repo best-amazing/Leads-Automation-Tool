@@ -1,0 +1,40 @@
+[
+  {
+    "source": "realtor",
+    "state": "IL",
+    "address": "5309 Whispering Oaks Dr, Plainfield, IL 60586",
+    "zip": "60586",
+    "price": "365000",
+    "beds": "3",
+    "baths": "2.5",
+    "sqft": "1494",
+    "lot": "0.17",
+    "year": "1998",
+    "type": "SINGLE_FAMILY",
+    "dom": "",
+    "keyword": "private entrance",
+    "descriptionPreview": "Upstairs, three bedrooms share a full bath, with the primary bedroom offering a private entrance.",
+    "schoolRating": "6/10",
+    "schools": "E 5 / M 6 / H 6",
+    "link": "https://www.realtor.com/realestateandhomes-detail/…ispering-Oaks-Dr_Plainfield_IL_60586_M89698-34407"
+  },
+  {
+    "source": "realtor",
+    "state": "GA",
+    "address": "2910 Arbor Creek Ln, Atlanta, GA 30340",
+    "zip": "30340",
+    "price": "589000",
+    "beds": "4",
+    "baths": "3.5",
+    "sqft": "4152",
+    "lot": "0.25",
+    "year": "1998",
+    "type": "SINGLE_FAMILY",
+    "dom": "125",
+    "keyword": "second home",
+    "descriptionPreview": "The finished basement is ready for it all, featuri…ike a second home than just extra square footage.",
+    "schoolRating": "3/10",
+    "schools": "E 4 / M 4 / H 3",
+    "link": "https://www.realtor.com/realestateandhomes-detail/2910-Arbor-Creek-Ln_Atlanta_GA_30340_M54198-55051"
+  }
+]

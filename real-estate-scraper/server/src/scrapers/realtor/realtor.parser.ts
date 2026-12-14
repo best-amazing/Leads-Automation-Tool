@@ -432,6 +432,31 @@ export function parseRealtorDetailGraphQL(
   return null;
 }
 
+/**
+ * Extracts the full description from a property-detail GraphQL response.
+ * Search results only carry a truncated `description.text`; the detail query
+ * returns the complete text.
+ */
+export function extractDetailDescription(apiResponse: any): string | undefined {
+  if (!apiResponse) return undefined;
+
+  const candidates: any[] = [
+    apiResponse?.data?.property?.description?.text,
+    apiResponse?.data?.home?.description?.text,
+    apiResponse?.data?.description?.text,
+    apiResponse?.property?.description?.text,
+    apiResponse?.description?.text,
+  ];
+
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+  }
+
+  return undefined;
+}
+
 // ── Legacy exports (kept for backward compatibility) ─────────────────────────
 //
 // These are no longer called by the scraper but are preserved so any other

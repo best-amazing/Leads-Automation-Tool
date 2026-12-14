@@ -103,29 +103,61 @@ export function extractKeywordContext(
   keyword: string | undefined,
 ): string {
   if (!description || !keyword) return "";
-
-  const lowerDesc = description.toLowerCase();
-  const lowerKw = keyword.toLowerCase();
-  const idx = lowerDesc.indexOf(lowerKw);
-
-  if (idx === -1) {
-    // Keyword matched on title/address rather than in the body. Still emit
-    // the opening of the description so the sheet column carries listing copy.
-    const snippet = description.slice(0, 200).trim();
-    return snippet.length < description.trim().length
-      ? snippet + "..."
-      : snippet;
+  const clean = String(description).replace(/\r?\n+/g, " ").replace(/\s+/g, " ").trim();
+  const lower = clean.toLowerCase();
+  const kwLower = keyword.toLowerCase();
+  const idx = lower.indexOf(kwLower);
+  if (idx < 0) {
+    const firstDot = clean.search(/[.!?](?:\s|$)/);
+    return firstDot > 0 ? clean.slice(0, firstDot + 1).trim() : clean.slice(0, 150).trim();
   }
 
-  // Grab ~80 chars before and ~120 chars after for context
-  const start = Math.max(0, idx - 80);
-  const end = Math.min(description.length, idx + keyword.length + 120);
+  // Look backward from keyword to find sentence start (. ! ? ; or start of text)
+  let start = 0;
+  for (let i = idx - 1; i >= 0; i--) {
+    const ch = clean[i];
+    if (ch === "." || ch === "!" || ch === "?" || ch === ";") {
+      if (ch === "." && /\d/.test(clean[i - 1] ?? "") && /\d/.test(clean[i + 1] ?? "")) {
+        continue;
+      }
+      if (/\s/.test(clean[i + 1] ?? "")) {
+        start = i + 1;
+        while (start < idx && /\s/.test(clean[start])) start++;
+        break;
+      }
+    }
+  }
 
-  let snippet = description.substring(start, end).trim();
-  if (start > 0) snippet = "..." + snippet;
-  if (end < description.length) snippet = snippet + "...";
+  // Look forward from keyword to find sentence end (. ! ? ; or end of text)
+  let end = clean.length;
+  for (let i = idx + keyword.length; i < clean.length; i++) {
+    const ch = clean[i];
+    if (ch === "." || ch === "!" || ch === "?" || ch === ";") {
+      if (ch === "." && /\d/.test(clean[i - 1] ?? "") && /\d/.test(clean[i + 1] ?? "")) {
+        continue;
+      }
+      end = i + 1;
+      break;
+    }
+  }
 
-  return snippet;
+  let sentence = clean.slice(start, end).trim();
+
+  if (sentence.length > 220) {
+    const sLower = sentence.toLowerCase();
+    const sIdx = sLower.indexOf(kwLower);
+    let sStart = Math.max(0, sIdx - 60);
+    let sEnd = Math.min(sentence.length, sIdx + keyword.length + 80);
+
+    while (sStart > 0 && !/\s/.test(sentence[sStart])) sStart--;
+    while (sEnd < sentence.length && !/\s/.test(sentence[sEnd])) sEnd++;
+
+    const prefix = sStart > 0 ? "... " : "";
+    const suffix = sEnd < sentence.length ? " ..." : "";
+    sentence = prefix + sentence.slice(sStart, sEnd).trim() + suffix;
+  }
+
+  return sentence;
 }
 
 function today(): string {
