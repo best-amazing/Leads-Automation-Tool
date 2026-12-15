@@ -102,7 +102,7 @@ function block(indent: string, source: string, keys: string[]): string {
   const folders: Array<[string, typeof main, string[]?]> = [
     ["tool1", main],
     ["tool2-under200k", strict],
-    ["tools", strict, ["zillow-tab2-checker.js"]],
+    ["tools", strict, ["zillow-tab2-checker.js", "realtor-tab2-checker.js"]],
   ];
   for (const [folder, tab, only] of folders) {
     const dir = path.join(__dirname, "console", folder);
