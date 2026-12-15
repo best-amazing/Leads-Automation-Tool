@@ -308,9 +308,49 @@ export function writeAduResearchToSheets(
   target: SheetTarget = "main",
 ): Promise<void> {
   const st = stateFor(target);
-  const run = st.writeChain.then(() => writeAduResearchToSheetsNow(listings, target));
+  const run = st.writeChain.then(() =>
+    withSheetWriteLock(target, () => writeAduResearchToSheetsNow(listings, target)),
+  );
   st.writeChain = run.catch(() => {});
   return run;
+}
+
+// ── Cross-process write lock ────────────────────────────────────────────────
+// writeChain only serializes writes inside one process. Each write reads where
+// the tab ends and then writes below it, so two processes writing the same tab
+// at once (the description worker and the Coldwell Banker re-check, or a
+// manual import) could overwrite each other's rows. A Postgres advisory lock
+// per spreadsheet makes them take turns. If the DB can't be reached the write
+// goes ahead without it, as before.
+const SHEET_LOCK_IDS: Record<SheetTarget, number> = { main: 740_101, strict: 740_102 };
+
+async function withSheetWriteLock(
+  target: SheetTarget,
+  write: () => Promise<void>,
+): Promise<void> {
+  let started = false;
+  try {
+    const { prisma } = await import("../db/client");
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(${SHEET_LOCK_IDS[target]})`);
+        started = true;
+        await write();
+      },
+      { maxWait: 120_000, timeout: 300_000 },
+    );
+  } catch (err) {
+    if (started) {
+      // The write itself ran; only surface a failure it raised.
+      if (err instanceof Error && /transaction|timeout|expired/i.test(err.message)) {
+        logger.warn(`[sheets:${target}] Write lock released late: ${err.message}`);
+        return;
+      }
+      throw err;
+    }
+    logger.warn(`[sheets:${target}] Could not take the cross-process write lock (${err}) — writing without it`);
+    await write();
+  }
 }
 
 // ── Buffered writer ─────────────────────────────────────────────────────────

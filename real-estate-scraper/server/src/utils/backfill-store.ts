@@ -127,6 +127,17 @@ export async function markSeenIds(source: string, ids: string[]): Promise<void> 
   }
 }
 
+/**
+ * Removes IDs from the seen set so the next run picks them up again. Used when
+ * a listing was queued (and marked seen) but its detail fetch never succeeded.
+ */
+export async function unmarkSeenIds(source: string, ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  await prisma.backfillSeenId.deleteMany({
+    where: { source, listingId: { in: ids } },
+  });
+}
+
 /** Records the most recent batch size (read back by getLastBackfillStatus). */
 export async function saveBackfillStatus(
   source: string,

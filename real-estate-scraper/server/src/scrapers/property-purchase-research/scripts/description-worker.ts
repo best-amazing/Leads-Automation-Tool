@@ -11,21 +11,15 @@ import {
 import { findAduKeyword } from '../core/adu-keywords';
 import { parseCraigslistDetailPage } from '../../craigslist/craigslist.parser';
 import { ColdwellBankerAduScraper } from '../sources/coldwellbanker-adu.scraper';
+import { extractLid } from '../../coldwellbanker/coldwellbanker.scraper';
+import { unmarkSeenIds } from '../../../utils/backfill-store';
 
-// We need to trigger the same logic as `onMatch` in run-adu-research
-import {
-  validateLeadZip,
-  passesNewConstructionGate,
-  passesTargetStateGate,
-} from '../filters/adu-research.scraper';
-import { resolvePublicRecords } from '../core/public-records';
-import { isWantedLead, qualifiesForStrictSheet } from '../core/strict-sheet';
 import { appendAduResult } from '../core/adu-csv-writer';
 import { queueAduSheetWrite } from '../../../utils/google-sheets';
 import { AduDedupeTracker } from '../core/adu-dedupe-tracker';
+import { routeLead } from '../core/lead-router';
 
 const tracker = new AduDedupeTracker();
-let capturedCount = 0;
 
 // ── Per-source throttle ─────────────────────────────────────────────────────
 // Some sources (e.g. Coldwell Banker) rate-limit aggressively. Each job for a
@@ -56,45 +50,16 @@ function reserveSlot(job: Job, source: string): number {
   return slot - now <= SLOT_TOLERANCE_MS ? 0 : slot;
 }
 
+// Buffered: flushed to Sheets in batches and serialized, so concurrent jobs
+// never race on the target row. Routing rules live in core/lead-router.ts.
 async function handleMatch(listing: AduResearchListing) {
-  if (!isWantedLead(listing)) return;
-  if (!passesTargetStateGate(listing)) return;
-
-  if (!validateLeadZip(listing)) {
-    logger.warn(`[worker] Ignoring lead outside allowed ZIPs for its state: ${listing.address || listing.url} | zip=${String(listing.zip ?? '(missing)')}`);
-    return;
-  }
-
-  if (!passesNewConstructionGate(listing)) return;
-
-  // Keyword leads dedupe against the main sheet; the rest only feed the second
-  const keywordLead = !!listing.matchedKeyword;
-  if (!(await tracker.track(listing, keywordLead ? 'main' : 'strict'))) {
-    logger.debug(`[worker] Skipping duplicate: ${listing.address || listing.url}`);
-    return;
-  }
-
-  capturedCount++;
-  logger.info(`[worker] Match #${capturedCount}: ${listing.address || listing.url}`);
-
-  // Deed date + year built from public records, then the final
-  // new-construction check with the most complete year available.
-  await resolvePublicRecords(listing, '[worker]');
-  if (!passesNewConstructionGate(listing)) return;
-
-  // Buffered: flushed to Sheets in batches and serialized, so concurrent
-  // jobs never race on the target row.
-  if (keywordLead) {
-    appendAduResult(listing);
-    queueAduSheetWrite(listing);
-  }
-  // Second spreadsheet: tighter criteria, no keyword needed (core/strict-sheet.ts)
-  if (
-    qualifiesForStrictSheet(listing) &&
-    (!keywordLead || (await tracker.track(listing, 'strict')))
-  ) {
-    queueAduSheetWrite(listing, 'strict');
-  }
+  await routeLead(listing, tracker, {
+    main: (l) => {
+      appendAduResult(l);
+      queueAduSheetWrite(l);
+    },
+    strict: (l) => queueAduSheetWrite(l, 'strict'),
+  }, '[worker]');
 }
 
 /**
@@ -237,9 +202,23 @@ async function processCraigslist(job: Job) {
 }
 
 async function processColdwellBanker(job: Job) {
-  const { url } = job.data as { url: string };
+  const { url, seenSource } = job.data as { url: string; seenSource?: string };
   const scraper = new ColdwellBankerAduScraper({ onMatch: handleMatch });
-  const listing = await scraper.fetchListingDetail(url);
+  let listing;
+  try {
+    listing = await scraper.fetchListingDetail(url);
+  } catch (err) {
+    // The listing was marked seen when it was queued. On the last attempt,
+    // take it back off so the next run fetches it again instead of losing it.
+    if (job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
+      const lid = extractLid(url);
+      await unmarkSeenIds(seenSource ?? scraper.seenSource, [lid]).catch((e) =>
+        logger.warn(`[coldwellbanker-adu-worker] Could not unmark ${lid}: ${e}`),
+      );
+      logger.warn(`[coldwellbanker-adu-worker] ${lid} failed on every attempt — will retry next run`);
+    }
+    throw err;
+  }
   if (listing) {
     await (scraper as any).ingestAduListing(listing);
   }

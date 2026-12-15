@@ -32,12 +32,8 @@ import { AduResearchListing } from "../core/adu-research.parser";
 import {
   passesKeywordFilter,
   passesLocationFilter,
-  validateLeadZip,
-  passesNewConstructionGate,
-  passesTargetStateGate,
 } from "../filters/adu-research.scraper";
-import { resolvePublicRecords } from "../core/public-records";
-import { isWantedLead, qualifiesForStrictSheet } from "../core/strict-sheet";
+import { routeLead } from "../core/lead-router";
 import * as fs from "fs";
 import * as path from "path";
 import {
@@ -50,49 +46,17 @@ import { AduDedupeTracker } from "../core/adu-dedupe-tracker";
 let capturedCount = 0;
 const tracker = new AduDedupeTracker();
 
+// Routing rules live in core/lead-router.ts (shared with the worker).
 async function handleMatch(listing: AduResearchListing) {
-  if (!isWantedLead(listing)) return;
-  if (!passesTargetStateGate(listing)) return;
-
-  if (!validateLeadZip(listing)) {
-    logger.warn(
-      `[runner] Ignoring lead outside allowed ZIPs for its state: ${listing.address || listing.url} | zip=${String(listing.zip ?? "(missing)")}`,
-    );
-    return;
-  }
-
-  if (!passesNewConstructionGate(listing)) return;
-
-  // Keyword leads dedupe against the main sheet; the rest only feed the second
-  const keywordLead = !!listing.matchedKeyword;
-  if (!(await tracker.track(listing, keywordLead ? "main" : "strict"))) {
-    logger.debug(
-      `[runner] Skipping duplicate: ${listing.address || listing.url}`,
-    );
-    return;
-  }
-
-  capturedCount++;
-  logger.info(
-    `[runner] Match #${capturedCount}: ${listing.address || listing.url}`,
-  );
-
-  // Deed date + year built from public records, then the final
-  // new-construction check with the most complete year available.
-  await resolvePublicRecords(listing, "[runner]");
-  if (!passesNewConstructionGate(listing)) return;
-
-  if (keywordLead) {
-    appendAduResult(listing);
-    queueAduSheetWrite(listing);
-  }
-  // Second spreadsheet: tighter criteria, no keyword needed (core/strict-sheet.ts)
   if (
-    qualifiesForStrictSheet(listing) &&
-    (!keywordLead || (await tracker.track(listing, "strict")))
-  ) {
-    queueAduSheetWrite(listing, "strict");
-  }
+    await routeLead(listing, tracker, {
+      main: (l) => {
+        appendAduResult(l);
+        queueAduSheetWrite(l);
+      },
+      strict: (l) => queueAduSheetWrite(l, "strict"),
+    }, "[runner]")
+  ) capturedCount++;
 }
 
 export async function runAduResearch(): Promise<void> {
@@ -156,6 +120,8 @@ export async function runAduResearch(): Promise<void> {
       batchThreshold = Number(process.env.ADU_BACKFILL_BATCH_SIZE ?? 500),
     ): Promise<AduResearchListing[]> {
       const sourceName = scraper.sourceName;
+      // The Coldwell Banker re-check keeps its batch status under its own key
+      const statusKey: string = scraper.seenSource ?? sourceName;
       const allResults: AduResearchListing[] = [];
       while (true) {
         const results = await scraper.run();
@@ -165,7 +131,7 @@ export async function runAduResearch(): Promise<void> {
           `Memory after ${sourceName}: ${Math.round(process.memoryUsage().heapUsed / 1024 / 1024)} MB`,
         );
 
-        const { processedCount } = await getLastBackfillStatus(sourceName);
+        const { processedCount } = await getLastBackfillStatus(statusKey);
 
         const backlog =
           (await descriptionQueue.getWaitingCount()) +

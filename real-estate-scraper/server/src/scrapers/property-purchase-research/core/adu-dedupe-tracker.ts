@@ -12,7 +12,7 @@
 
 import {
   loadEmittedDedupeKeys,
-  markEmittedDedupeKey,
+  claimDedupeKey,
 } from "../../../utils/adu-dedupe-store";
 import { dedupKey } from "../filters/address-dedupe";
 import { AduResearchListing } from "./adu-research.parser";
@@ -47,7 +47,7 @@ export class AduDedupeTracker {
     const seen = await this.ensureLoaded();
     if (seen.has(key)) return false;
     seen.add(key);
-    await markEmittedDedupeKey(key);
-    return true;
+    // Another process may have emitted it since this one loaded its keys
+    return claimDedupeKey(key);
   }
 }
