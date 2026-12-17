@@ -114,7 +114,7 @@ Then (not started):
 | All pipelines in one process: `npm run pipelines` (Tool 1 + Tool 2 continuously, deals daily, sheet writer) | **Done** | O4.1 |
 | Morning summary | **In progress**: deals part done | O4.2 |
 | Guide to refreshing each site's sign-in | **Done**: [sessions-and-tokens.md](sessions-and-tokens.md) | O4.3 |
-| Deploy the worker (Render or similar) with Redis, `.env` and the Google service account | **Not started**: after the Tool 1/Tool 2 checks | O4.4 |
+| Deploy the worker (Render or similar) with Redis, `.env` and the Google service account | **In progress**: `npm run env:server` builds `.env.server` to paste into the host (sign-in files and Google key included as base64); the deploy itself is yours | O4.4 |
 
 ## 7. Ongoing upkeep
 
@@ -140,6 +140,7 @@ Then (not started):
 | Command | What it does |
 |---|---|
 | `npm run pipelines` | Every pipeline in one process: Tool 1 and Tool 2 sheets non-stop, the Deals tab daily (and at start-up), and the sheet writer |
+| `npm run env:server` | Build `.env.server` to paste into the server, sign-in files included |
 | `npm run deals:run -- all` | Every deal site → Zillow check and estimates → dry-run import |
 | `npm run deals:run -- all --write` | The same, and writes the Deals tab |
 | `npm run deals:scrape -- craigslist --states OH --max 50` | One site, one state, at most 50 listings |

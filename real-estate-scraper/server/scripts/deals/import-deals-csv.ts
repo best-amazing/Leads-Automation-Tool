@@ -26,6 +26,7 @@
 // within the file.
 // ─────────────────────────────────────────────────────────────────────────────
 import "dotenv/config";
+import "../../src/utils/env-files-init";
 import * as fs from "fs";
 import * as path from "path";
 import { google, sheets_v4 } from "googleapis";

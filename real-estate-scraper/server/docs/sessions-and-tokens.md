@@ -41,6 +41,16 @@ The server loads a Propwire page with this cookie to get a fresh 2-hour API toke
 
 The source refreshes its short-lived token from `CL_REFRESH_TOKEN` on every run. The run says "Cognito refresh rejected" when the refresh token itself has expired.
 
+## On the server
+
+The server can't have files uploaded, so the sign-in files and the Google key travel as env values:
+
+1. Refresh whichever sign-in expired (sections above).
+2. Run `npm run env:server`. It writes `.env.server` (git-ignored): every value in `.env`, plus the Google key, `investorlift-session.json` and `propwire-session.json` as base64 (`GOOGLE_SERVICE_ACCOUNT_KEY_B64`, `INVESTORLIFT_SESSION_B64`, `PROPWIRE_SESSION_B64`).
+3. Paste it into the host's environment settings and restart. At start-up the server writes those files back out if they are missing.
+
+After a refresh, only the changed value needs pasting again (for example `PROPWIRE_SESSION_B64`).
+
 ## Not needing a sign-in
 
 OfferMarket, Craigslist, Deal Depot, BiggerPockets Pocket Listings and Classifieds, Zillow, Redfin and Realtor.com are read without an account (through Oxylabs where the site blocks the server). BiggerPockets Pocket Listings show the street and seller contact only to signed-in members, so those rows go to manual lookup with the listing link.

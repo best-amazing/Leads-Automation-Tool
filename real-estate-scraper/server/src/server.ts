@@ -1,4 +1,5 @@
 import "dotenv/config";
+import "./utils/env-files-init";
 import app from "./app";
 import { logger } from "./utils/logger";
 import { prisma } from "./db/client";

@@ -18,6 +18,7 @@
 // sources that point at the same property are kept once.
 // ─────────────────────────────────────────────────────────────────────────────
 import "dotenv/config";
+import "../../src/utils/env-files-init";
 import * as fs from "fs";
 import * as path from "path";
 import { CANDIDATE_COLUMNS, DealRow, writeDealCsv } from "./deal-columns";

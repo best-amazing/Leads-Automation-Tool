@@ -25,6 +25,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import "dotenv/config";
+import "../../../utils/env-files-init";
 import { CronJob } from "cron";
 import axios from "axios";
 import { logger } from "../../../utils/logger";

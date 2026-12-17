@@ -35,6 +35,7 @@
     "scrape:facebook:with-comments": "node --max-old-space-size=4096 -r ./polyfill-file.js -r ts-node/register scripts/facebook/scrape-and-comment.ts",
     "session:investorlift": "node -r ts-node/register scripts/sessions/export-investorlift-session.ts",
     "session:propwire": "ts-node --transpile-only scripts/sessions/export-propwire-session.ts",
+    "env:server": "ts-node --transpile-only scripts/sessions/build-server-env.ts",
     "scrape:adu-research": "node --max-old-space-size=4096 -r ./polyfill-file.js -r ts-node/register src/scrapers/property-purchase-research/scripts/run-adu-research.ts",
     "scrape:offmarket-adu": "node --max-old-space-size=4096 -r ./polyfill-file.js -r ts-node/register src/scrapers/property-purchase-research/scripts/run-offmarket-adu.ts",
     "scrape:coldwellbanker": "node --max-old-space-size=4096 -r ./polyfill-file.js -r ts-node/register src/scrapers/property-purchase-research/scripts/run-coldwellbanker-adu.ts",

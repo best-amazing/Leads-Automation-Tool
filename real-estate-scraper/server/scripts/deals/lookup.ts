@@ -25,6 +25,7 @@
 // The importer (npm run deals:import) applies every rule again.
 // ─────────────────────────────────────────────────────────────────────────────
 import "dotenv/config";
+import "../../src/utils/env-files-init";
 import * as fs from "fs";
 import * as path from "path";
 import { DealRow, readDealRows, writeDealCsv, parseMoney, parseNumber } from "./deal-columns";
