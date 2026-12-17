@@ -38,6 +38,7 @@ import {
   col,
   CONTACT_NEEDED,
   fullDealAddress,
+  DAILY_TARGET,
   summarizeDay,
   todayEastern,
 } from "./deal-sheet";
@@ -201,6 +202,15 @@ async function main() {
     console.log(`"${TAB}" is ready: ${DEAL_SHEET_HEADERS.length} columns, ${state.rows.length} deal(s) recorded.`);
     return;
   }
+  if (args.includes("--check-cap")) {
+    // Exit 3 when today's qualified deals already reached the daily cap (used by deals:run)
+    if (!SPREADSHEET_ID) return;
+    const auth = new google.auth.GoogleAuth({ keyFile: KEY_FILE, scopes: ["https://www.googleapis.com/auth/spreadsheets"] });
+    const day = summarizeDay((await readTab(google.sheets({ version: "v4", auth }))).rows, todayEastern());
+    console.log(`${day.date}: ${day.qualifiedToday} of ${day.target} qualified deal(s) recorded today`);
+    if (day.qualifiedToday >= day.target) process.exitCode = 3;
+    return;
+  }
   const file = args.find((a) => !a.startsWith("--"));
   if (!file) {
     console.error('Usage: npm run deals:import -- "<deals-checked.csv>" [--dry-run]');
@@ -261,8 +271,20 @@ async function main() {
     toAdd.push(sheetRow);
   });
 
+  // ── Daily cap (hard stop) ────────────────────────────────────────────────
+  // At most DAILY_TARGET deals a day: the ≤ 86% deals first, then highest equity.
+  const room = Math.max(0, DAILY_TARGET - summarizeDay(tab.rows, date).qualifiedToday);
+  const heldBack: string[] = [];
+  if (toAdd.length > room) {
+    const amount = (v: unknown) => Number(String(v ?? "").replace(/[$,\s]/g, "")) || 0;
+    toAdd.sort((a, b) =>
+      Number(b[col("≤ 86%")] === "YES") - Number(a[col("≤ 86%")] === "YES") || amount(b[col("Equity")]) - amount(a[col("Equity")]));
+    for (const r of toAdd.splice(room)) heldBack.push(String(r[col("Address")]));
+  }
+
   // ── Report ───────────────────────────────────────────────────────────────
   console.log(`\nNew qualified deals: ${toAdd.length}`);
+  if (heldBack.length) console.log(`Daily cap of ${DAILY_TARGET} reached: ${heldBack.length} more held back (they come back on tomorrow's runs):\n  ${heldBack.join("\n  ")}`);
   for (const r of toAdd) {
     const flag = r[col("≤ 86%")] === "YES" ? "  ★ ≤ 86%" : "";
     const contact = r[col("Contact")] === CONTACT_NEEDED ? "  (contact needed)" : "";

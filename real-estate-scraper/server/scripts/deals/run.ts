@@ -29,6 +29,19 @@ import { logOxylabsUsage } from "../../src/scrapers/shared/oxylabs";
   const dir = dealsDataDir();
   const day = todayEastern();
 
+  // Hard stop: once today's cap of qualified deals is on the tab, don't scrape
+  if (write) {
+    const cap = spawnSync(
+      process.execPath,
+      ["-r", "ts-node/register/transpile-only", path.join(__dirname, "import-deals-csv.ts"), "--check-cap"],
+      { stdio: "inherit" },
+    );
+    if (cap.status === 3) {
+      console.log("Daily cap reached — skipping this run until tomorrow.");
+      return;
+    }
+  }
+
   const candidates = await scrapeDeals(names, opts);
   const candFile = path.join(dir, `candidates-${day}.csv`);
   fs.writeFileSync(candFile, writeDealCsv(candidates, CANDIDATE_COLUMNS));

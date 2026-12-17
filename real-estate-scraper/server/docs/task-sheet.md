@@ -40,7 +40,7 @@ How to do 1–3 is in [sessions-and-tokens.md](sessions-and-tokens.md).
 | Check each one on Zillow, get estimates and the school rating | `npm run deals:lookup -- <file>` | **Done** | Zillow status and Zestimate; Redfin, Realtor.com and Propwire estimates; high school rating from Redfin. Marks each row pass, fail or manual lookup | O2.1, O2.2, T1.5, T2.4 |
 | Apply the rules and add to the tab | `npm run deals:import -- <file>` | **Done** | Dry run unless `--write`. Skips deals already on the tab, re-sorts by equity, prints the daily count against the target of 30 and the ≤ 86% deals | T3.1–T3.4 |
 | All three in one go | `npm run deals:run -- all` | **Done** | Add `--write` to write the tab | O2.3 |
-| Run it non-stop, like Tool 1/Tool 2 | `npm run pipelines` | **Done** | At start-up, then a new run once the last one ends (checked every 10 min). List pages are re-read after 60 min (`DEALS_LIST_CACHE_MINUTES`); a deal already checked is reused for 24 h (`DEALS_LOOKUP_CACHE_HOURS`). A phone alert only when a run fails or finds new qualified deals | O4.1 |
+| Run it non-stop, like Tool 1/Tool 2 | `npm run pipelines` | **Done** | At start-up, then a new run once the last one ends (checked every 10 min). List pages are re-read after 60 min (`DEALS_LIST_CACHE_MINUTES`); a deal already checked is reused for 24 h (`DEALS_LOOKUP_CACHE_HOURS`). A phone alert only when a run fails or finds new qualified deals. **Hard stop at 30 qualified deals a day** (`DEALS_DAILY_CAP`): extra deals are held back (≤ 86% first, then highest equity) and runs are skipped until the next day | O4.1 |
 | Morning summary to phone (ntfy) or webhook | cron worker | **In progress** | Deals part done: qualified today vs 30, ≤ 86% deals, Oxylabs requests used, expired sign-ins. Tool 1/Tool 2 counts not added yet | O4.2 |
 
 Last test (Ohio, 2026-12-17): 9 candidates → 3 pass, 3 fail (Zillow shows them sold), 3 manual lookup (the post gave no street). The 2 deals that qualify were already on the tab.
@@ -97,7 +97,7 @@ One run (`npm run scrape:adu-research`, or the cron worker) feeds both sheets. T
 | Redfin | Yes | **Not started**: check that every lead gets a school rating (the school reader from the deals work can be reused) | O1.3 |
 | Craigslist | Yes | **Done**: works through Oxylabs (Columbus: 65 listings) | O1.6 |
 | Coldwell Banker | Yes | **Not started**: re-test on the Ohio run | O1.7 |
-| Creativelisting | Yes | **Not started**: token renewed; re-test on the Ohio run | O1.7 |
+| Creativelisting | Yes | **Done 2026-12-17**: the old proxy refused its login (HTTP 407); it now goes through Oxylabs. Ohio: 23 active deals read, 18 accepted | O1.7 |
 | Realtor.com | Switched off | **Needs a decision** (#5) | O1.4 |
 | Propwire | Not built | **Not started**: the new Propwire sign-in (#1) makes it possible | O1.5 |
 | Crexi, Offmarket | Switched off | **Not started**: re-test, then turn on or leave off with a note | O1.7 |

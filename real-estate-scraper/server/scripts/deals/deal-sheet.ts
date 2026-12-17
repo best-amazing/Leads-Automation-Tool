@@ -130,7 +130,8 @@ export interface DaySummary {
   flagged: { address: string; allInPct: string; equity: string | number; contact: string }[];
 }
 
-export const DAILY_TARGET = 30;
+/** Most qualified deals added per day: a hard stop (DEALS_DAILY_CAP, default 30). */
+export const DAILY_TARGET = Number(process.env.DEALS_DAILY_CAP ?? 30);
 
 /**
  * A "Date Added" cell as YYYY-MM-DD, however Sheets returns it: the text

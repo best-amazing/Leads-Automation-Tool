@@ -54,6 +54,7 @@ import { HttpsProxyAgent } from "https-proxy-agent";
 import { BaseScraper, ScraperOptions } from "../base.scraper";
 import { RawListing } from "../../types/listing";
 import { logger } from "../../utils/logger";
+import { oxylabsFetchDetailed } from "../shared/oxylabs";
 import { sleep, jitter } from "../../utils/browser";
 import {
   cardToRawListing,
@@ -311,6 +312,43 @@ async function apiFetch(url: string): Promise<ApiFetchResult> {
   }
 
   logger.debug(`[cl] API GET → ${url}`);
+
+  // Through Oxylabs (US exit, sign-in header forced) like the deals source.
+  // The old CL_PROXY_URL proxy refused its login (HTTP 407) on 2026-12-17; it
+  // is only used when Oxylabs isn't configured or CL_USE_PROXY=true.
+  if ((process.env.OXYLABS_USERNAME || process.env.OXYLABS_API_KEY) && process.env.CL_USE_PROXY !== "true") {
+    const headers = {
+      Authorization: `Bearer ${clTokens.authToken}`,
+      Accept: "application/json",
+      Referer: "https://www.creativelisting.com/deals",
+    };
+    const r = await oxylabsFetchDetailed(url, {
+      loggerScope: "cl",
+      render: false,
+      directFirst: true,
+      directHeaders: headers,
+      targetHeaders: headers,
+      blockedStatuses: [403, 429],
+      minContentLength: 0,
+      retryOn403: false,
+      maxRetries: 2,
+    });
+    if (r.status === 401) {
+      logger.warn("[cl] API returned 401 — token may be expired");
+      return { ok: false, reason: "auth_error" };
+    }
+    if (r.status === 429) return { ok: false, reason: "rate_limited" };
+    if (!r.content || (r.status && r.status !== 200)) {
+      logger.warn(`[cl] API HTTP ${r.status ?? "?"} for ${url} (${r.reason ?? "no content"})`);
+      return { ok: false, reason: "error" };
+    }
+    try {
+      return { ok: true, data: JSON.parse(r.content) as ApiResponse };
+    } catch (err) {
+      logger.error(`[cl] Failed to parse API response: ${err}`);
+      return { ok: false, reason: "error" };
+    }
+  }
 
   return new Promise((resolve) => {
     const parsed = new URL(url);
