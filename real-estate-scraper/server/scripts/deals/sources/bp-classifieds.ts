@@ -11,7 +11,7 @@
 // contact is the poster's name unless the post gives a phone or email.
 // ─────────────────────────────────────────────────────────────────────────────
 import * as cheerio from "cheerio";
-import { fetchPage } from "../oxylabs-client";
+import { LIST_CACHE_TTL_MS, fetchPage } from "../oxylabs-client";
 import { DealRow } from "../deal-columns";
 import { MARKETS } from "../deal-rules";
 import {
@@ -46,7 +46,7 @@ export const bpClassifieds: DealSource = {
 
     const topics = new Map<string, string>();
     for (let page = 1; page <= PAGES; page++) {
-      const res = await fetchPage(`${BASE}/forums/517-classifieds${page > 1 ? `?page=${page}` : ""}`, fetchOpts);
+      const res = await fetchPage(`${BASE}/forums/517-classifieds${page > 1 ? `?page=${page}` : ""}`, { ...fetchOpts, cacheTtlMs: LIST_CACHE_TTL_MS });
       await pause(500, 1200);
       if (res.statusCode !== 200) { console.warn(`[bp-classifieds] page ${page}: HTTP ${res.statusCode}`); break; }
       const $ = cheerio.load(res.html);

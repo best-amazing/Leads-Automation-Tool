@@ -9,6 +9,7 @@
 // Each deal carries the originator's name, phone and email.
 // ─────────────────────────────────────────────────────────────────────────────
 import { oxylabsFetchDetailed } from "../../../src/scrapers/shared/oxylabs";
+import { LIST_CACHE_TTL_MS } from "../oxylabs-client";
 import { buildApiUrl, clTokens, refreshCognitoTokens, CLDeal } from "../../../src/scrapers/creative-listing/creative-listing.scraper";
 import { DealRow } from "../deal-columns";
 import { MARKETS } from "../deal-rules";
@@ -34,7 +35,7 @@ async function apiPage(state: string, page: number, noCache: boolean): Promise<{
     minContentLength: 0,
     retryOn403: false,
     maxRetries: 2,
-    cacheTtlMs: noCache ? 0 : 6 * 60 * 60 * 1000,
+    cacheTtlMs: noCache ? 0 : LIST_CACHE_TTL_MS,
   });
   if (r.status === 401) throw new CreativelistingAuthError("Creativelisting refused the token (401)");
   const j = JSON.parse(r.content || "{}");

@@ -11,7 +11,7 @@
 // Plain requests work; Oxylabs is only the fallback.
 // ─────────────────────────────────────────────────────────────────────────────
 import * as cheerio from "cheerio";
-import { fetchPage } from "../oxylabs-client";
+import { LIST_CACHE_TTL_MS, fetchPage } from "../oxylabs-client";
 import { DealRow } from "../deal-columns";
 import {
   DealSource, SourceOptions, MAX_ASKING_PRICE, MIN_PRICE, MIN_TOTAL_BEDS,
@@ -31,7 +31,7 @@ export const dealdepot: DealSource = {
     const fetchOpts = { render: false, directFirst: true, noCache: opts.noCache };
     if (!inStates("KY", opts)) return { rows: [], skipped };
 
-    const list = await fetchPage(`${BASE}/available-deals/`, fetchOpts);
+    const list = await fetchPage(`${BASE}/available-deals/`, { ...fetchOpts, cacheTtlMs: LIST_CACHE_TTL_MS });
     if (list.statusCode !== 200 || !list.html) throw new Error(`available-deals answered ${list.statusCode}`);
     const $ = cheerio.load(list.html);
 

@@ -15,7 +15,7 @@
 // button, so rows with no phone or email in the text say "contact needed".
 // ─────────────────────────────────────────────────────────────────────────────
 import * as cheerio from "cheerio";
-import { fetchPage } from "../oxylabs-client";
+import { LIST_CACHE_TTL_MS, fetchPage } from "../oxylabs-client";
 import { DealRow } from "../deal-columns";
 import {
   DealSource, SourceOptions, MAX_ASKING_PRICE, MIN_PRICE, MIN_TOTAL_BEDS,
@@ -107,7 +107,7 @@ async function searchArea(area: string, noCache: boolean): Promise<Post[]> {
   for (const query of QUERIES) {
     const url = `https://${area}.craigslist.org/search/rea?query=${encodeURIComponent(query)}` +
       `&min_price=${MIN_PRICE}&max_price=${MAX_ASKING_PRICE}`;
-    const page = await fetchPage(url, { render: false, noCache });
+    const page = await fetchPage(url, { render: false, noCache, cacheTtlMs: LIST_CACHE_TTL_MS });
     if (page.statusCode !== 200) throw new Error(`search HTTP ${page.statusCode}`);
     const $ = cheerio.load(page.html);
     $("li.cl-static-search-result").each((_, el) => {

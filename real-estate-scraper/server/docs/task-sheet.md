@@ -25,7 +25,7 @@ Nothing below can go further without one of these. Item 2 is done.
 | 3 | ~~Sign in to **New Western** in the browser~~ **Done 2026-12-17**, see the New Western row in section 3 | Signed out it only shows Dallas; changing the market asks for a sign-in | Building the New Western source (Indianapolis and Pittsburgh) |
 | 4 | Say yes or no to the **Ohio test run of Tool 1 and Tool 2** | It writes leads to both sheets and can use thousands of Oxylabs requests | Checking and fixing every Tool 1/Tool 2 source on the server (section 5) |
 | 5 | Decide on **Realtor.com for Tool 1** | Realtor blocks its API through Oxylabs; the only way left costs one rendered request per listing (Columbus alone has 1,928 homes under $300k) | Turning the Realtor source back on in Tool 1 |
-| 6 | ~~Decide when the **daily deals run** starts~~ **Done 2026-12-17**: on, writes the tab, 06:00 New York time and once at start-up (`npm run pipelines`). On the server the same `DEALS_CRON_*` values must be set in its environment | — | Deals arriving every morning without anyone running a command |
+| 6 | ~~Decide when the **daily deals run** starts~~ **Done 2026-12-17**: on, writes the tab, and runs like Tool 1/Tool 2: at start-up, then a new run as soon as the last one ends (`npm run pipelines`). On the server the same `DEALS_CRON_*` values must be set in its environment | — | Deals arriving all day without anyone running a command |
 | 7 | Pick a **daily Oxylabs request cap** (`OXYLABS_DAILY_BUDGET`) | Without one a bad run could use the whole plan | Safe unattended runs |
 
 How to do 1–3 is in [sessions-and-tokens.md](sessions-and-tokens.md).
@@ -40,7 +40,7 @@ How to do 1–3 is in [sessions-and-tokens.md](sessions-and-tokens.md).
 | Check each one on Zillow, get estimates and the school rating | `npm run deals:lookup -- <file>` | **Done** | Zillow status and Zestimate; Redfin, Realtor.com and Propwire estimates; high school rating from Redfin. Marks each row pass, fail or manual lookup | O2.1, O2.2, T1.5, T2.4 |
 | Apply the rules and add to the tab | `npm run deals:import -- <file>` | **Done** | Dry run unless `--write`. Skips deals already on the tab, re-sorts by equity, prints the daily count against the target of 30 and the ≤ 86% deals | T3.1–T3.4 |
 | All three in one go | `npm run deals:run -- all` | **Done** | Add `--write` to write the tab | O2.3 |
-| Run it every morning | `npm run pipelines` | **Done** | On in `.env`: 06:00 New York time, writes the tab, also runs at start-up (`DEALS_CRON_RUN_ON_START`) | O4.1 |
+| Run it non-stop, like Tool 1/Tool 2 | `npm run pipelines` | **Done** | At start-up, then a new run once the last one ends (checked every 10 min). List pages are re-read after 60 min (`DEALS_LIST_CACHE_MINUTES`); a deal already checked is reused for 24 h (`DEALS_LOOKUP_CACHE_HOURS`). A phone alert only when a run fails or finds new qualified deals | O4.1 |
 | Morning summary to phone (ntfy) or webhook | cron worker | **In progress** | Deals part done: qualified today vs 30, ≤ 86% deals, Oxylabs requests used, expired sign-ins. Tool 1/Tool 2 counts not added yet | O4.2 |
 
 Last test (Ohio, 2026-12-17): 9 candidates → 3 pass, 3 fail (Zillow shows them sold), 3 manual lookup (the post gave no street). The 2 deals that qualify were already on the tab.
@@ -59,10 +59,10 @@ Last test (Ohio, 2026-12-17): 9 candidates → 3 pass, 3 fail (Zillow shows them
 | New Western | **On hold** (your call) | Checked 2026-12-17 while signed in. The account is tied to Indianapolis only (Pittsburgh is not open to it). Street addresses stay hidden until you have a call with their agent, and the deal list comes from an API signed with short-lived AWS keys, so a source would need to render the signed-in page. Indianapolis had 1 deal, a single-family house. | — | O3.9, T4.6 |
 | Wadzoo | **Parked** | Free plan shows nothing near Columbus; addresses need Wadzoo Pro (no paid plans) | — | O3.10, T4.8 |
 | Louisville Wholesale Houses | **Waiting** | No public listings; deals come by email after the buyers-list signup (submitted 2026-12-17) | — | O3.11 |
-| Facebook groups and Marketplace | **Not started** | Never scraped. Posts are pasted into a post parser that isn't built yet | — | O3.13, T4.2 |
-| WhatsApp groups | **Not started** | Never scraped. A chat-export parser; needs a sample export | — | T4.1 |
-| Wholesalers who only email (Louisville WH, Flip Indy, Filmore) | **Not started** | The server would read a "Deals" Gmail label (needs a one-time Google consent) and run each email through the post parser | — | O3.11, O3.11a |
-| BuyBox LLC (Pittsburgh) | **Not started** | Phone relationship; deals typed into the post parser | — | O3.12 |
+| Facebook groups and Marketplace | **Done 2026-12-17**: paste the text into a file and run `npm run deals:paste -- <file> --source "<name>"` (same rules, Zillow check and import; `--write` to write the tab) | Never scraped; posts are pasted | — | O3.13, T4.2 |
+| WhatsApp groups | **Done 2026-12-17**: paste the text into a file and run `npm run deals:paste -- <file> --source "<name>"` (same rules, Zillow check and import; `--write` to write the tab) | Never scraped; messages are pasted | — | T4.1 |
+| Wholesalers who only email (Louisville WH, Flip Indy, Filmore) | **Done 2026-12-17**: paste the text into a file and run `npm run deals:paste -- <file> --source "<name>"` (same rules, Zillow check and import; `--write` to write the tab) | You copy the emails in (decided 2026-12-17); reading Gmail automatically is not needed | — | O3.11, O3.11a |
+| BuyBox LLC (Pittsburgh) | **Done 2026-12-17**: paste the text into a file and run `npm run deals:paste -- <file> --source "<name>"` (same rules, Zillow check and import; `--write` to write the tab) | Phone relationship; type the deal into the file | — | O3.12 |
 
 ### Estimates
 
@@ -111,7 +111,7 @@ Then (not started):
 
 | Task | Status | Old IDs |
 |---|---|---|
-| All pipelines in one process: `npm run pipelines` (Tool 1 + Tool 2 continuously, deals daily, sheet writer) | **Done** | O4.1 |
+| All pipelines in one process: `npm run pipelines` (Tool 1, Tool 2 and deals, each starting a new run when the last ends; sheet writer) | **Done** | O4.1 |
 | Morning summary | **In progress**: deals part done | O4.2 |
 | Guide to refreshing each site's sign-in | **Done**: [sessions-and-tokens.md](sessions-and-tokens.md) | O4.3 |
 | Deploy the worker (Render or similar) with Redis, `.env` and the Google service account | **In progress**: `npm run env:server` builds `.env.server` to paste into the host (sign-in files and Google key included as base64); the deploy itself is yours | O4.4 |
@@ -139,7 +139,8 @@ Then (not started):
 
 | Command | What it does |
 |---|---|
-| `npm run pipelines` | Every pipeline in one process: Tool 1 and Tool 2 sheets non-stop, the Deals tab daily (and at start-up), and the sheet writer |
+| `npm run pipelines` | Every pipeline in one process: Tool 1, Tool 2 and the Deals tab, all non-stop, and the sheet writer |
+| `npm run deals:paste -- <file> --source "Flip Indy" [--city Indianapolis --state IN] [--write]` | Deals from pasted emails or posts → Zillow check → import |
 | `npm run env:server` | Build `.env.server` to paste into the server, sign-in files included |
 | `npm run deals:run -- all` | Every deal site → Zillow check and estimates → dry-run import |
 | `npm run deals:run -- all --write` | The same, and writes the Deals tab |

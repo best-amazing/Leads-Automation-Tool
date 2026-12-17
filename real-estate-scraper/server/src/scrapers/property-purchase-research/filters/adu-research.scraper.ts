@@ -441,7 +441,7 @@ export function strictCriteriaFailure(
   const newBuild = newConstructionReason(listing);
   if (newBuild) return newBuild;
 
-  if (known(listing.hoaFee)) return `HOA ($${listing.hoaFee}/mo)`;
+  if (known(listing.hoaFee) && listing.hoaFee > 0) return `HOA ($${listing.hoaFee}/mo)`;
 
   const school = schoolRatingFailure(listing);
   if (school) return school;

@@ -15,7 +15,7 @@
 // their own, so the row links to the search page instead.
 // ─────────────────────────────────────────────────────────────────────────────
 import * as cheerio from "cheerio";
-import { fetchPage } from "../oxylabs-client";
+import { LIST_CACHE_TTL_MS, fetchPage } from "../oxylabs-client";
 import { DealRow } from "../deal-columns";
 import { MARKETS } from "../deal-rules";
 import {
@@ -78,7 +78,7 @@ export const biggerpockets: DealSource = {
           const url = searchUrl(state, type, page);
           let html = "";
           try {
-            const res = await fetchPage(url, fetchOpts);
+            const res = await fetchPage(url, { ...fetchOpts, cacheTtlMs: LIST_CACHE_TTL_MS });
             if (res.statusCode !== 200) { console.warn(`[biggerpockets] ${state} ${type} page ${page}: HTTP ${res.statusCode}`); break; }
             html = res.html;
           } catch (err: any) {

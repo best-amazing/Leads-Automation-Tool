@@ -26,6 +26,11 @@ const API_KEY = process.env.OXYLABS_API_KEY || "";
 const CONCURRENCY = Number(process.env.OXYLABS_CONCURRENCY || 3);
 const CACHE_ROOT = path.resolve(__dirname, "../../.oxylabs-cache");
 const PAGE_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
+/**
+ * Cache for search and list pages. Short, because deals:run runs back-to-back
+ * like Tool 1/Tool 2 and has to see new listings; detail pages keep the day's cache.
+ */
+export const LIST_CACHE_TTL_MS = Number(process.env.DEALS_LIST_CACHE_MINUTES ?? 60) * 60 * 1_000;
 
 export class OxylabsQuotaError extends Error {
   constructor(detail: string) {
@@ -62,6 +67,8 @@ export interface FetchOptions {
   sessionId?: string;
   /** Skip the disk cache. */
   noCache?: boolean;
+  /** Cache lifetime (default 24 h; list pages use LIST_CACHE_TTL_MS). */
+  cacheTtlMs?: number;
   timeoutMs?: number;
   /** Try a plain request first and spend an Oxylabs request only when the site refuses it. */
   directFirst?: boolean;
@@ -224,7 +231,7 @@ export async function fetchPage(
       maxRetries: 3,
       directFirst: opts.directFirst,
       directHeaders: opts.directHeaders,
-      cacheTtlMs: opts.noCache ? undefined : PAGE_CACHE_TTL_MS,
+      cacheTtlMs: opts.noCache ? undefined : (opts.cacheTtlMs ?? PAGE_CACHE_TTL_MS),
     });
   });
   if (result.via === "cache") counts.cacheHits++;

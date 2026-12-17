@@ -78,7 +78,7 @@ const zipCases: Array<[string, string, boolean]> = [
   ["IL", "60623", true], // Chicago
   ["IL", "60544", true], // Plainfield
   ["IL", "61104", false], // Rockford
-  ["IL", "62701", false], // Springfield
+  ["IL", "62701", true], // Springfield (62xxx added on purpose)
   ["OH", "43215", true], // Columbus
   ["OH", "44114", true], // Cleveland
   ["OH", "45202", true], // Cincinnati
@@ -197,7 +197,8 @@ const strictCases: Array<[string, Record<string, unknown>, boolean]> = [
   ["1,400 sqft", { ...good, squareFeet: 1_400 }, false],
   ["0.4 acre lot", { ...good, lotSqft: 0.4 * 43_560 }, false],
   ["exactly 0.5 acre lot", { ...good, lotSqft: 0.5 * 43_560 }, true],
-  ["built 1950", { ...good, yearBuilt: 1950 }, false],
+  ["built 1949", { ...good, yearBuilt: 1949 }, false],
+  ["built 1950", { ...good, yearBuilt: 1950 }, true],
   ["built 1955", { ...good, yearBuilt: 1955 }, true],
   ["new construction (built this year)", { ...good, yearBuilt: new Date().getFullYear() }, false],
   ["HOA fee reported", { ...good, hoaFee: 45 }, false],

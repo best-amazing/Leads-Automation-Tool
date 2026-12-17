@@ -137,17 +137,20 @@ export function startAduWatchdog(): void {
   startDealsJob();
 }
 
-// ── Daily deal sourcing (task O4.1) ─────────────────────────────────────────
-// Runs `scripts/deals/run.ts` (scrape → lookup → import) once a day in a child
-// process, so it shares the Oxylabs budget file but not this process's state.
+// ── Deal sourcing (task O4.1) ───────────────────────────────────────────────
+// Runs `scripts/deals/run.ts` (scrape → lookup → import) in a child process,
+// so it shares the Oxylabs budget file but not this process's state. It works
+// like the Tool 1/Tool 2 watchdog: a run on start-up, then every tick starts a
+// new run unless the previous one is still going.
 //   DEALS_CRON_ENABLED   "true" to run it (default off)
-//   DEALS_CRON_SCHEDULE  cron expression (default 06:00 every day)
+//   DEALS_CRON_SCHEDULE  how often to check (default: same as ADU_CRON_SCHEDULE,
+//                        every 10 minutes); "0 6 * * *" makes it once a day
 //   DEALS_CRON_TIMEZONE  default ADU_CRON_TIMEZONE
 //   DEALS_CRON_SOURCES   sources argument (default "all")
 //   DEALS_CRON_WRITE     "true" to write the deals tab; otherwise a dry run
-//   DEALS_CRON_RUN_ON_START "true" to also run once when the process starts
-// The summary (qualified deals vs the daily target, ≤ 86% deals, Oxylabs
-// requests, expired sessions) goes to the same ntfy topic / webhook.
+//   DEALS_CRON_RUN_ON_START "false" to wait for the first tick instead
+// An alert (ntfy topic / webhook) goes out when a run fails or finds new
+// qualified deals; ADU_ALERT_ON_SUCCESS=true sends one after every run.
 
 let dealsRunning = false;
 
@@ -161,18 +164,21 @@ export function dealsSummary(log: string): string {
 
 function startDealsJob(): void {
   if (process.env.DEALS_CRON_ENABLED !== "true") {
-    logger.info("[deals-cron] off (set DEALS_CRON_ENABLED=true to run deal sourcing daily)");
+    logger.info("[deals-cron] off (set DEALS_CRON_ENABLED=true to run deal sourcing)");
     return;
   }
-  const schedule = process.env.DEALS_CRON_SCHEDULE || "0 6 * * *";
+  const schedule = process.env.DEALS_CRON_SCHEDULE || SCHEDULE;
   const tz = process.env.DEALS_CRON_TIMEZONE || TIMEZONE;
   const write = process.env.DEALS_CRON_WRITE === "true";
   const sources = process.env.DEALS_CRON_SOURCES || "all";
-  const runOnStart = process.env.DEALS_CRON_RUN_ON_START === "true";
+  const runOnStart = process.env.DEALS_CRON_RUN_ON_START !== "false";
   new CronJob(
     schedule,
     async () => {
-      if (dealsRunning) return;
+      if (dealsRunning) {
+        logger.info("[deals-cron] Previous run still in progress — skipping this tick.");
+        return;
+      }
       dealsRunning = true;
       const start = Date.now();
       logger.info(`[deals-cron] starting deals:run ${sources}${write ? " --write" : " (dry run)"}`);
@@ -197,7 +203,10 @@ function startDealsJob(): void {
         const mins = Math.round((Date.now() - start) / 60000);
         const summary = dealsSummary(log);
         logger.info(`[deals-cron] finished in ${mins} min (exit ${code})`);
-        sendAlert(`Deal sourcing ${code === 0 ? "done" : `FAILED (exit ${code})`} in ${mins} min${write ? "" : " (dry run)"}\n${summary}`);
+        const newDeals = Number(log.match(/New qualified deals:\s*(\d+)/)?.[1] ?? 0);
+        if (code !== 0 || newDeals > 0 || process.env.ADU_ALERT_ON_SUCCESS === "true") {
+          sendAlert(`Deal sourcing ${code === 0 ? "done" : `FAILED (exit ${code})`} in ${mins} min${write ? "" : " (dry run)"}\n${summary}`);
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         logger.error(`[deals-cron] failed: ${msg}`);

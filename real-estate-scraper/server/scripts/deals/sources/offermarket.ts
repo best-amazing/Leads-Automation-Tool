@@ -11,7 +11,7 @@
 // OfferMarket hides the seller's phone and email (buyers message the seller on
 // the listing), so contact is filled only when the description gives it.
 // ─────────────────────────────────────────────────────────────────────────────
-import { fetchPage } from "../oxylabs-client";
+import { LIST_CACHE_TTL_MS, fetchPage } from "../oxylabs-client";
 import { DealRow } from "../deal-columns";
 import {
   DealSource, SourceOptions, MAX_ASKING_PRICE, MIN_PRICE, MIN_TOTAL_BEDS,
@@ -27,7 +27,7 @@ export const offermarket: DealSource = {
     const { skipped, skip } = skipCounter();
     const fetchOpts = { render: false, directFirst: true, noCache: opts.noCache };
 
-    const dir = await fetchPage(`${BASE}/listings-directory`, fetchOpts);
+    const dir = await fetchPage(`${BASE}/listings-directory`, { ...fetchOpts, cacheTtlMs: LIST_CACHE_TTL_MS });
     if (dir.statusCode !== 200 || !dir.html) throw new Error(`listings directory answered ${dir.statusCode}`);
     const buildId = dir.html.match(/"buildId"\s*:\s*"([^"]+)"/)?.[1];
     if (!buildId) throw new Error("no buildId in the listings directory; OfferMarket may have changed");

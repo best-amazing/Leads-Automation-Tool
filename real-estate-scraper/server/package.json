@@ -73,7 +73,9 @@
     "typecheck": "tsc -p tsconfig.scripts.json",
     "deals:scrape": "ts-node --transpile-only scripts/deals/scrape.ts",
     "deals:lookup": "ts-node --transpile-only scripts/deals/lookup.ts",
-    "deals:run": "ts-node --transpile-only scripts/deals/run.ts"
+    "deals:run": "ts-node --transpile-only scripts/deals/run.ts",
+    "deals:paste": "ts-node --transpile-only scripts/deals/paste.ts",
+    "test:deals-paste": "ts-node --transpile-only scripts/deals/paste.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^5.13.0",
