@@ -93,14 +93,14 @@ One run (`npm run scrape:adu-research`, or the cron worker) feeds both sheets. T
 
 | Source | In the run? | Status | Old IDs |
 |---|---|---|---|
-| Zillow | Yes | **Not started**: check on the Ohio run, then skip already-seen listings before fetching details | O1.2 |
-| Redfin | Yes | **Not started**: check that every lead gets a school rating (the school reader from the deals work can be reused) | O1.3 |
+| Zillow | Yes | **Done 2026-12-17**: works on the Ohio run; already-seen listings are skipped before any detail fetch. Search pages are still all read each run (a later saving) | O1.2 |
+| Redfin | Yes | **Done 2026-12-17**: works on the Ohio run (1,000 listings a run, continues next run). Redfin leads now get the high-school rating from the Redfin page and are dropped below 3 | O1.3 |
 | Craigslist | Yes | **Done**: works through Oxylabs (Columbus: 65 listings) | O1.6 |
-| Coldwell Banker | Yes | **Not started**: re-test on the Ohio run | O1.7 |
+| Coldwell Banker | Yes | **Done 2026-12-17**: works on the Ohio run (all 44,614 listings already seen, nothing new) | O1.7 |
 | Creativelisting | Yes | **Done 2026-12-17**: the old proxy refused its login (HTTP 407); it now goes through Oxylabs. Ohio: 23 active deals read, 18 accepted | O1.7 |
 | Realtor.com | Switched off | **Needs a decision** (#5) | O1.4 |
 | Propwire | Not built | **Not started**: the new Propwire sign-in (#1) makes it possible | O1.5 |
-| Crexi, Offmarket | Switched off | **Not started**: re-test, then turn on or leave off with a note | O1.7 |
+| Crexi, Offmarket | Switched off | **Checked 2026-12-17, need rebuilding**: both used the old proxy, which is down. Offmarket.com was also redesigned (old search URL is a 404; deals now under /browse, 211 nationwide, readable through Oxylabs) | O1.7 |
 
 Then (not started):
 - O1.8: compare the server results with the browser scripts on one market.

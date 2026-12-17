@@ -14,9 +14,11 @@ import { isSheetTargetConfigured } from "../../../utils/google-sheets";
 import {
   passesNewConstructionGate,
   passesTargetStateGate,
+  schoolRatingFailure,
   strictCriteriaFailure,
   validateLeadZip,
 } from "../filters/adu-research.scraper";
+import { fetchRedfinSchools, highSchoolOf } from "../../redfin/redfin.schools";
 import { AduDedupeTracker } from "./adu-dedupe-tracker";
 import { AduResearchListing } from "./adu-research.parser";
 import { resolvePublicRecords } from "./public-records";
@@ -62,6 +64,23 @@ export async function routeLead(
       return false;
     }
     strictTracked = true;
+  }
+
+  // Redfin leads carry no school rating: read it from the Redfin home page
+  // (one cached request, only for leads that got this far), then apply the
+  // high-school rule that every lead gets.
+  if (!listing.schoolRating && /redfin\.com\//i.test(listing.url ?? "") && process.env.ADU_REDFIN_SCHOOLS !== "false") {
+    try {
+      const hs = highSchoolOf(await fetchRedfinSchools(listing.url!));
+      if (hs?.rating) listing.schoolRating = `${hs.rating}/10`;
+    } catch (err) {
+      logger.debug(`${tag} Redfin schools failed for ${listing.url}: ${err instanceof Error ? err.message : err}`);
+    }
+    const school = schoolRatingFailure(listing);
+    if (school) {
+      logger.info(`${tag} Excluding (${school}): ${listing.address || listing.url}`);
+      return false;
+    }
   }
 
   logger.info(`${tag} Match: ${listing.address || listing.url}`);
