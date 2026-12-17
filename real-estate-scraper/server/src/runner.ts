@@ -19,6 +19,7 @@ import { zillowEnrichmentService } from "./services/zillow-enrichment.service";
 import { redfinEnrichmentService } from "./services/redfin-enrichment.service";
 import { propwireEnrichmentService } from "./services/propwire-enrichment.service";
 import { logger } from "./utils/logger";
+import { pickArv } from "./utils/arv";
 import { setRunning, setProgress, getStatus } from "./scrape/status";
 
 // Allow optional auto-commenting after Facebook scrape. Controlled by env var
@@ -31,14 +32,17 @@ function scoreListings(
 ): Array<ListingUpsertPayload & { estimate?: number }> {
   return listings.map(
     (listing): ListingUpsertPayload & { estimate?: number } => {
-      // Prefer any available source-specific estimate (zillow/redfin/realtor/propwire),
-      // fall back to price when computing ARV-based equity.
+      // Prefer any available source-specific estimate, in the shared ARV order
+      // (src/utils/arv.ts), and fall back to price when computing ARV-based equity.
+      const l = listing as any;
       const sourceEstimate =
-        (listing as any).zestimate ??
-        (listing as any).redfinEstimate ??
-        (listing as any).realtorEstimate ??
-        (listing as any).propwireEstimate ??
-        (listing as any).estimate ??
+        pickArv({
+          zillow: l.zestimate,
+          redfin: l.redfinEstimate,
+          realtor: l.realtorEstimate,
+          propwire: l.propwireEstimate,
+        })?.value ??
+        l.estimate ??
         undefined;
 
       const arv = sourceEstimate ?? listing.price;

@@ -44,8 +44,6 @@ import { oxylabsFetch as fetchOxylabs } from "../shared/oxylabs";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-const OXYLABS_ENDPOINT = "realtime.oxylabs.io";
-const OXYLABS_PATH = "/v1/queries";
 const OXYLABS_USERNAME = process.env.OXYLABS_USERNAME ?? "";
 const OXYLABS_PASSWORD = process.env.OXYLABS_PASSWORD ?? "";
 

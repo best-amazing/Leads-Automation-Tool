@@ -78,6 +78,7 @@ import {
   extractPropwireToken,
 } from "./propwire.parser";
 import { config } from "../../config";
+import { oxylabsFetchDetailed } from "../shared/oxylabs";
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
@@ -85,8 +86,9 @@ const BEARER_TOKEN_ENV   = process.env.PROPWIRE_BEARER_TOKEN   ?? "";
 const RAW_COOKIE         = process.env.PROPWIRE_SESSION_COOKIE ?? "";
 const DATADOME_COOKIE    = process.env.PROPWIRE_DATADOME       ?? "";
 const XSRF_TOKEN         = process.env.PROPWIRE_XSRF_TOKEN     ?? "";
-const OXYLABS_USERNAME   = process.env.OXYLABS_USERNAME        ?? "";
-const OXYLABS_PASSWORD   = process.env.OXYLABS_PASSWORD        ?? "";
+const HAS_OXYLABS        = Boolean(
+  (process.env.OXYLABS_USERNAME && process.env.OXYLABS_PASSWORD) || process.env.OXYLABS_API_KEY
+);
 const PROXY_URL          = process.env.PROXY_URL               ?? "";
 
 const MAX_PAGES          = Number(process.env.PROPWIRE_MAX_PAGES  ?? 10);
@@ -139,8 +141,6 @@ const LEAD_TYPES_LABEL = (process.env.PROPWIRE_LEAD_TYPES ?? "")
   || "preforeclosure, absentee_owner, vacant_home, high_equity, free_and_clear";
 
 const API_ENDPOINT       = "api.propwire.com";
-const OXYLABS_HOST       = "realtime.oxylabs.io";
-const OXYLABS_PATH       = "/v1/queries";
 
 const API_TIMEOUT_MS     = 30_000;
 const OXYLABS_TIMEOUT_MS = 120_000;
@@ -491,7 +491,7 @@ async function fetchPageTokenViaInertiaXhr(market: PropwireMarket): Promise<stri
 // ── Tier 3: Oxylabs render:html ───────────────────────────────────────────────
 
 async function oxylabsFetchHtml(targetUrl: string): Promise<string | null> {
-  if (!OXYLABS_USERNAME || !OXYLABS_PASSWORD) return null;
+  if (!HAS_OXYLABS) return null;
 
   const sessionCookies: Array<{ key: string; value: string }> = [];
   if (RAW_COOKIE) {
@@ -502,61 +502,26 @@ async function oxylabsFetchHtml(targetUrl: string): Promise<string | null> {
     );
   }
 
-  const payload = {
-    source:            "universal",
-    url:               targetUrl,
-    render:            "html",
-    geo_location:      "United States",
-    user_agent_type:   "desktop_chrome",
-    wait_for_selector: "#app",
-    wait:              5000,
-    context: [
-      { key: "follow_redirects", value: true },
-      ...(sessionCookies.length > 0 ? [{ key: "cookies", value: sessionCookies }] : []),
-    ],
-  };
-
-  const bodyStr = JSON.stringify(payload);
-  const authStr = Buffer.from(`${OXYLABS_USERNAME}:${OXYLABS_PASSWORD}`).toString("base64");
-
   logger.debug(`[propwire] Oxylabs → ${targetUrl.slice(0, 80)}…`);
 
-  const result = await httpsPostDirect(
-    OXYLABS_HOST, OXYLABS_PATH,
-    {
-      "Content-Type":    "application/json",
-      "Authorization":   `Basic ${authStr}`,
-      "Content-Length":  Buffer.byteLength(bodyStr).toString(),
-      "Accept-Encoding": "gzip, deflate, br",
-    },
-    bodyStr, OXYLABS_TIMEOUT_MS
-  );
-
-  if (!result) return null;
-  if (result.status === 400) { logger.error(`[propwire] Oxylabs 400: ${result.body.slice(0, 300)}`); return null; }
-  if (result.status === 401) { logger.error("[propwire] Oxylabs 401 — invalid credentials"); return null; }
-  if (result.status !== 200) { logger.warn(`[propwire] Oxylabs HTTP ${result.status}`); return null; }
-
-  let envelope: any;
-  try { envelope = JSON.parse(result.body); }
-  catch { logger.warn("[propwire] Could not parse Oxylabs envelope"); return null; }
-
-  const r0      = envelope?.results?.[0];
-  const iStatus = r0?.status_code ?? 200;
-  const content = r0?.content ?? "";
-
-  logger.debug(`[propwire] Oxylabs inner=${iStatus} content=${content.length}ch`);
-
-  if (iStatus === 403 || iStatus === 401) {
-    logger.warn(`[propwire] Oxylabs inner ${iStatus} — cookie expired`);
-    return null;
+  // An inner 401/403 means the session cookie expired — not worth retrying.
+  const result = await oxylabsFetchDetailed(targetUrl, {
+    loggerScope:      "propwire",
+    render:           true,
+    followRedirects:  true,
+    userAgentType:    "desktop_chrome",
+    minContentLength: 500,
+    blockedStatuses:  [401, 403],
+    retryOn403:       false,
+    maxRetries:       1,
+    requestTimeoutMs: OXYLABS_TIMEOUT_MS,
+    extraPayload:     { wait_for_selector: "#app", wait: 5000 },
+    extraContext:     sessionCookies.length > 0 ? [{ key: "cookies", value: sessionCookies }] : [],
+  });
+  if (result.reason === "blocked" && (result.status === 401 || result.status === 403)) {
+    logger.warn(`[propwire] Oxylabs inner ${result.status} — cookie expired`);
   }
-  if (!content || content.length < 500) {
-    logger.warn(`[propwire] Oxylabs short content (${content.length}ch) — blocked`);
-    return null;
-  }
-
-  return content;
+  return result.content;
 }
 
 // ── Direct API call to api.propwire.com ──────────────────────────────────────
@@ -760,7 +725,7 @@ export class PropwireScraper extends BaseScraper {
     }
 
     // Tier 3: Oxylabs
-    if (!token && OXYLABS_USERNAME && OXYLABS_PASSWORD) {
+    if (!token && HAS_OXYLABS) {
       logger.info("[propwire] Tier 3: attempting Oxylabs render:html…");
       const fm = markets[0];
       const shellFilters = encodeURIComponent(JSON.stringify({

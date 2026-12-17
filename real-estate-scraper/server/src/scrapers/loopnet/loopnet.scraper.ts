@@ -46,9 +46,6 @@
 //     soft retry rather than a hard failure.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import * as https from "https";
-import * as http  from "http";
-import * as zlib  from "zlib";
 import * as fs    from "fs";
 import * as path  from "path";
 
@@ -58,13 +55,13 @@ import { RawListing }                  from "../../types/listing";
 import { logger }                      from "../../utils/logger";
 import { parseLoopNetListings }        from "./loopnet.parser";
 import { config }                      from "../../config";
+import { oxylabsFetchDetailed, OxylabsFetchOptions } from "../shared/oxylabs";
 
 // ── Env / Config ──────────────────────────────────────────────────────────────
 
-const OXYLABS_USERNAME   = process.env.OXYLABS_USERNAME   ?? "";
-const OXYLABS_PASSWORD   = process.env.OXYLABS_PASSWORD   ?? "";
-const OXYLABS_ENDPOINT   = "realtime.oxylabs.io";
-const OXYLABS_PATH       = "/v1/queries";
+const HAS_OXYLABS        = Boolean(
+  (process.env.OXYLABS_USERNAME && process.env.OXYLABS_PASSWORD) || process.env.OXYLABS_API_KEY
+);
 
 const USE_RESIDENTIAL    = process.env.LOOPNET_RESIDENTIAL === "true";
 const FETCH_DATES        = process.env.LOOPNET_FETCH_DATES === "true";
@@ -152,107 +149,32 @@ function freshSessionId(): string {
   return `ln_${Date.now()}_${Math.floor(Math.random() * 99_999)}`;
 }
 
-// ── Decompression ─────────────────────────────────────────────────────────────
+// ── Oxylabs request options ───────────────────────────────────────────────────
 
-async function decompressBuffer(buf: Buffer, encoding: string): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const enc = encoding.toLowerCase().trim();
-    if (enc === "gzip" || enc === "x-gzip") {
-      zlib.gunzip(buf, (err, r) => (err ? reject(err) : resolve(r)));
-    } else if (enc === "deflate") {
-      zlib.inflate(buf, (err, r) => {
-        if (err) zlib.inflateRaw(buf, (e2, r2) => (e2 ? reject(e2) : resolve(r2)));
-        else resolve(r);
-      });
-    } else if (enc === "br") {
-      zlib.brotliDecompress(buf, (err, r) => (err ? reject(err) : resolve(r)));
-    } else {
-      resolve(buf);
-    }
-  });
-}
-
-// ── Oxylabs POST ──────────────────────────────────────────────────────────────
-
-function oxylabsPost(bodyStr: string, timeoutMs: number): Promise<{ status: number; body: string }> {
-  return new Promise((resolve, reject) => {
-    const authStr = Buffer.from(`${OXYLABS_USERNAME}:${OXYLABS_PASSWORD}`).toString("base64");
-
-    const deadline = setTimeout(
-      () => reject(new Error(`Oxylabs request timeout after ${timeoutMs / 1000}s`)),
-      timeoutMs + 5_000
-    );
-
-    const req = https.request(
-      {
-        hostname: OXYLABS_ENDPOINT,
-        path:     OXYLABS_PATH,
-        method:   "POST",
-        family:   4,
-        headers:  {
-          "Content-Type":    "application/json",
-          "Authorization":   `Basic ${authStr}`,
-          "Content-Length":  Buffer.byteLength(bodyStr).toString(),
-          "Accept-Encoding": "gzip, deflate, br",
-        },
-      },
-      (res: http.IncomingMessage) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
-        res.on("end", async () => {
-          clearTimeout(deadline);
-          const rawBuf   = Buffer.concat(chunks);
-          const encoding = (res.headers["content-encoding"] ?? "").trim();
-          let dec: Buffer;
-          try { dec = encoding ? await decompressBuffer(rawBuf, encoding) : rawBuf; }
-          catch { dec = rawBuf; }
-          resolve({ status: res.statusCode ?? 0, body: dec.toString("utf-8") });
-        });
-        res.on("error", (err) => { clearTimeout(deadline); reject(err); });
-      }
-    );
-
-    req.on("error", (err) => { clearTimeout(deadline); reject(err); });
-    req.write(bodyStr);
-    req.end();
-  });
-}
-
-// ── Payload builder ───────────────────────────────────────────────────────────
-
-function buildPayload(
-  targetUrl:   string,
-  sessionId:   string,
-  useSelector: boolean = true
-): Record<string, unknown> {
+function buildFetchOptions(sessionId: string, useSelector: boolean): OxylabsFetchOptions {
   const timeoutS = Math.max(30, Math.floor(REQUEST_TIMEOUT_MS / 1_000) - 10);
-
-  const payload: Record<string, unknown> = {
-    source:          "universal",
-    url:             targetUrl,
-    render:          "html",
-    geo_location:    "Ohio, United States",
-    user_agent_type: "desktop_chrome",
-    locale:          "en-US",
-    session_id:      sessionId,
-    timeout_s:       timeoutS,
-    context: [
-      { key: "follow_redirects", value: true },
-      { key: "load_images",      value: false },
-    ],
+  return {
+    loggerScope:      "loopnet",
+    sessionId,
+    render:           true,
+    followRedirects:  true,
+    geoLocation:      "Ohio, United States",
+    userAgentType:    "desktop_chrome",
+    // The checks below decide what counts as blocked or too short
+    minContentLength: 0,
+    blockedStatuses:  [],
+    maxRetries:       1,
+    requestTimeoutMs: REQUEST_TIMEOUT_MS + 5_000,
+    extraContext:     [{ key: "load_images", value: false }],
+    extraPayload: {
+      locale:    "en-US",
+      timeout_s: timeoutS,
+      // Broad selector — matches any article OR any script tag (JSON-LD path).
+      // Avoids timeout when LoopNet uses a different card class name.
+      ...(useSelector ? { wait_for_selector: "article, script[type='application/ld+json']" } : {}),
+      ...(USE_RESIDENTIAL ? { residential: true } : {}),
+    },
   };
-
-  if (useSelector) {
-    // Broad selector — matches any article OR any script tag (JSON-LD path).
-    // Avoids timeout when LoopNet uses a different card class name.
-    payload.wait_for_selector = "article, script[type='application/ld+json']";
-  }
-
-  if (USE_RESIDENTIAL) {
-    payload.residential = true;
-  }
-
-  return payload;
 }
 
 // ── Retry delay ───────────────────────────────────────────────────────────────
@@ -369,16 +291,9 @@ function saveDebugJson(data: unknown, label: string): void {
 // ── Core fetch ────────────────────────────────────────────────────────────────
 
 async function oxylabsFetch(targetUrl: string): Promise<string | null> {
-  if (!OXYLABS_USERNAME || !OXYLABS_PASSWORD) {
-    logger.error("[loopnet] OXYLABS_USERNAME / OXYLABS_PASSWORD not set in .env");
-    return null;
-  }
-
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     const sessionId   = freshSessionId();
     const useSelector = attempt === 1;
-    const payload     = buildPayload(targetUrl, sessionId, useSelector);
-    const bodyStr     = JSON.stringify(payload);
 
     logger.debug(
       `[loopnet] Oxylabs attempt ${attempt}/${MAX_RETRIES} | ` +
@@ -386,80 +301,27 @@ async function oxylabsFetch(targetUrl: string): Promise<string | null> {
       `selector=${useSelector} | timeout=${REQUEST_TIMEOUT_MS / 1000}s → ${targetUrl}`
     );
 
-    let resp: { status: number; body: string };
-    try {
-      resp = await oxylabsPost(bodyStr, REQUEST_TIMEOUT_MS);
-    } catch (err: any) {
-      logger.warn(`[loopnet] Transport error (attempt ${attempt}): ${err.message}`);
-      if (attempt < MAX_RETRIES) {
-        const delay = retryDelayMs(attempt);
-        logger.debug(`[loopnet] Retrying in ${Math.round(delay / 1000)}s…`);
-        await sleep(delay);
-        continue;
-      }
+    const result = await oxylabsFetchDetailed(targetUrl, buildFetchOptions(sessionId, useSelector));
+    if (result.reason === "auth") {
+      logger.error("[loopnet] Oxylabs rejected the credentials");
+      throw new Error("OXYLABS_AUTH_FAILED");
+    }
+    if (result.reason === "quota" || result.reason === "budget" || result.reason === "no-credentials") {
+      return null;   // retrying won't help
+    }
+    const innerStatus = result.status ?? 0;
+
+    // 613 = Oxylabs "page not ready" — treat as soft retry
+    if (result.content === null || (innerStatus !== 200 && innerStatus !== 0)) {
+      logger.warn(
+        `[loopnet] Attempt ${attempt} failed (${result.reason ?? "inner " + innerStatus})`
+      );
+      if (attempt < MAX_RETRIES) { await sleep(retryDelayMs(attempt)); continue; }
       logger.error(`[loopnet] All ${MAX_RETRIES} attempts failed for ${targetUrl}`);
       return null;
     }
 
-    const { status, body } = resp;
-
-    if (status === 401) {
-      logger.error("[loopnet] Oxylabs 401 — invalid credentials");
-      throw new Error("OXYLABS_AUTH_FAILED");
-    }
-    if (status === 429) {
-      logger.warn("[loopnet] Oxylabs 429 — rate limited");
-      if (attempt < MAX_RETRIES) { await sleep(retryDelayMs(attempt)); continue; }
-      return null;
-    }
-    if (status !== 200) {
-      logger.warn(`[loopnet] Oxylabs HTTP ${status}`);
-      if (attempt < MAX_RETRIES) { await sleep(retryDelayMs(attempt)); continue; }
-      return null;
-    }
-
-    let envelope: any;
-    try { envelope = JSON.parse(body); }
-    catch {
-      logger.warn(`[loopnet] Failed to parse Oxylabs envelope (attempt ${attempt})`);
-      if (attempt < MAX_RETRIES) { await sleep(retryDelayMs(attempt)); continue; }
-      return null;
-    }
-
-    const result0 = envelope?.results?.[0];
-    if (!result0) {
-      logger.warn(`[loopnet] No results[0] in envelope (attempt ${attempt})`);
-      saveDebugJson(envelope, `no_results_${attempt}_${Date.now()}`);
-      if (attempt < MAX_RETRIES) { await sleep(retryDelayMs(attempt)); continue; }
-      return null;
-    }
-
-    const innerStatus: number = result0.status_code ?? result0.statusCode ?? 200;
-
-    if (innerStatus === 401) {
-      logger.error("[loopnet] Oxylabs inner 401");
-      throw new Error("OXYLABS_AUTH_FAILED");
-    }
-
-    // 613 = Oxylabs "page not ready" — treat as soft retry
-    if (innerStatus === 613) {
-      logger.warn(`[loopnet] Inner status 613 (attempt ${attempt}) — page not ready, retrying`);
-      if (attempt < MAX_RETRIES) { await sleep(retryDelayMs(attempt)); continue; }
-      return null;
-    }
-
-    if (innerStatus !== 200 && innerStatus !== 0) {
-      logger.warn(`[loopnet] Inner status ${innerStatus} (attempt ${attempt})`);
-      if (attempt < MAX_RETRIES) { await sleep(retryDelayMs(attempt)); continue; }
-      return null;
-    }
-
-    const content: string =
-      result0.content               ??
-      result0.html                  ??
-      result0.results?.[0]?.content ??
-      result0.results?.[0]?.html    ??
-      "";
+    const content: string = result.content;
 
     logger.debug(`[loopnet] Content length: ${content.length} chars`);
 
@@ -596,8 +458,8 @@ export class LoopNetScraper extends BaseScraper {
       `fetchDates:${FETCH_DATES}`
     );
 
-    if (!OXYLABS_USERNAME || !OXYLABS_PASSWORD) {
-      logger.error("[loopnet] OXYLABS_USERNAME / OXYLABS_PASSWORD not set in .env");
+    if (!HAS_OXYLABS) {
+      logger.error("[loopnet] No Oxylabs credentials in .env (OXYLABS_USERNAME/OXYLABS_PASSWORD or OXYLABS_API_KEY)");
     }
   }
 

@@ -83,9 +83,6 @@
 //     Toledo, OH     → 19458  (redfin.com/city/19458/OH/Toledo)
 //     Milwaukee, WI  → 35759  (redfin.com/city/35759/WI/Milwaukee)
 
-import * as https from "https";
-import * as http  from "http";
-import * as zlib  from "zlib";
 import * as fs    from "fs";
 import * as path  from "path";
 import { BaseScraper, ScraperOptions }  from "../base.scraper";
@@ -109,13 +106,9 @@ import {
   MAX_DAYS_OLD,
 }                                       from "./redfin.parser";
 import { config }                       from "../../config";
+import { oxylabsFetchDetailed }         from "../shared/oxylabs";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
-
-const OXYLABS_ENDPOINT   = "realtime.oxylabs.io";
-const OXYLABS_PATH       = "/v1/queries";
-const OXYLABS_USERNAME   = process.env.OXYLABS_USERNAME ?? "";
-const OXYLABS_PASSWORD   = process.env.OXYLABS_PASSWORD ?? "";
 
 const REQUEST_TIMEOUT_MS  = 60_000;   // GIS + AVM calls are fast
 const BETWEEN_PAGE_MS     = 1_500;    // delay between GIS pages
@@ -249,155 +242,41 @@ function listingMatchesMarket(listingUrl: string, market: ResolvedMarket): boole
 
 // ── Oxylabs client ────────────────────────────────────────────────────────────
 
-async function decompressBuffer(buf: Buffer, encoding: string): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const enc = encoding.toLowerCase().trim();
-    if (enc === "gzip" || enc === "x-gzip") {
-      zlib.gunzip(buf, (err, r) => (err ? reject(err) : resolve(r)));
-    } else if (enc === "deflate") {
-      zlib.inflate(buf, (err, r) => {
-        if (err) zlib.inflateRaw(buf, (e2, r2) => (e2 ? reject(e2) : resolve(r2)));
-        else resolve(r);
-      });
-    } else if (enc === "br") {
-      zlib.brotliDecompress(buf, (err, r) => (err ? reject(err) : resolve(r)));
-    } else {
-      resolve(buf);
-    }
-  });
-}
-
-function oxylabsPost(bodyStr: string): Promise<{ status: number; body: string }> {
-  return new Promise((resolve, reject) => {
-    const authStr = Buffer.from(
-      `${OXYLABS_USERNAME}:${OXYLABS_PASSWORD}`
-    ).toString("base64");
-
-    const req = https.request(
-      {
-        hostname: OXYLABS_ENDPOINT,
-        path:     OXYLABS_PATH,
-        method:   "POST",
-        family:   4,
-        headers:  {
-          "Content-Type":    "application/json",
-          "Authorization":   `Basic ${authStr}`,
-          "Content-Length":  Buffer.byteLength(bodyStr).toString(),
-          "Accept-Encoding": "gzip, deflate, br",
-        },
-      },
-      (res: http.IncomingMessage) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (c: Buffer) => chunks.push(c));
-        res.on("end", async () => {
-          const buf      = Buffer.concat(chunks);
-          const encoding = (res.headers["content-encoding"] ?? "").trim();
-          let dec: Buffer;
-          try {
-            dec = encoding ? await decompressBuffer(buf, encoding) : buf;
-          } catch {
-            dec = buf;
-          }
-          resolve({ status: res.statusCode ?? 0, body: dec.toString("utf-8") });
-        });
-        res.on("error", reject);
-      }
-    );
-
-    req.setTimeout(REQUEST_TIMEOUT_MS, () => req.destroy(new Error("Timeout")));
-    req.on("error", reject);
-    req.write(bodyStr);
-    req.end();
-  });
-}
-
 /**
- * Fetches a URL via Oxylabs.
+ * Fetches a URL through the shared Oxylabs client.
  *
- * @param targetUrl   URL to fetch
- * @param renderHtml  If true, spins up a browser (render:"html").
- *                    Keep false for all stingray JSON endpoints — they need
- *                    no JavaScript execution and the WAF ignores plain GETs.
+ * @param targetUrl    URL to fetch
+ * @param renderHtml   If true, spins up a browser (render:"html").
+ *                     Keep false for all stingray JSON endpoints — they need
+ *                     no JavaScript execution and the WAF ignores plain GETs.
+ * @param directFirst  Try a plain request first (works for gis / gis-csv) and
+ *                     only spend an Oxylabs request when Redfin refuses it.
+ *
+ * Throws OXYLABS_AUTH_FAILED when every Oxylabs account is rejected, so the
+ * callers stop the run. A 403/405/613 from Redfin is final (no retry).
  */
 async function oxylabsFetch(
   targetUrl: string,
-  renderHtml = false
+  renderHtml = false,
+  directFirst = false
 ): Promise<string | null> {
-  if (!OXYLABS_USERNAME || !OXYLABS_PASSWORD) {
-    logger.error("[redfin] OXYLABS_USERNAME / OXYLABS_PASSWORD not set in .env");
-    return null;
+  const result = await oxylabsFetchDetailed(targetUrl, {
+    loggerScope:      "redfin",
+    render:           renderHtml,
+    followRedirects:  renderHtml,
+    userAgentType:    "desktop_chrome",
+    minContentLength: 1,
+    blockedStatuses:  [403, 405, 613],
+    retryOn403:       false,
+    maxRetries:       1,
+    requestTimeoutMs: REQUEST_TIMEOUT_MS,
+    directFirst,
+  });
+  if (result.reason === "auth") throw new Error("OXYLABS_AUTH_FAILED");
+  if (result.reason === "no-credentials") {
+    logger.error("[redfin] No Oxylabs credentials in .env (OXYLABS_USERNAME/OXYLABS_PASSWORD or OXYLABS_API_KEY)");
   }
-
-  const payload: Record<string, any> = {
-    source:          "universal",
-    url:             targetUrl,
-    geo_location:    "United States",
-    user_agent_type: "desktop_chrome",
-  };
-
-  if (renderHtml) {
-    payload.render  = "html";
-    payload.context = [{ key: "follow_redirects", value: true }];
-  }
-
-  const bodyStr = JSON.stringify(payload);
-  logger.debug(`[redfin] Oxylabs → render=${renderHtml} url=${targetUrl}`);
-
-  let resp: { status: number; body: string };
-  try {
-    resp = await oxylabsPost(bodyStr);
-  } catch (err: any) {
-    logger.error(`[redfin] Transport error: ${err.message}`);
-    return null;
-  }
-
-  if (resp.status === 401) {
-    logger.error("[redfin] Oxylabs 401 — check credentials");
-    throw new Error("OXYLABS_AUTH_FAILED");
-  }
-  if (resp.status === 429) {
-    logger.warn("[redfin] Oxylabs 429 — waiting 10s");
-    await sleep(10_000);
-    return null;
-  }
-  if (resp.status !== 200) {
-    logger.warn(`[redfin] Oxylabs HTTP ${resp.status}`);
-    logger.debug(`[redfin] Body snippet: ${resp.body.slice(0, 300)}`);
-    return null;
-  }
-
-  let envelope: any;
-  try {
-    envelope = JSON.parse(resp.body);
-  } catch {
-    logger.warn("[redfin] Could not parse Oxylabs envelope");
-    return null;
-  }
-
-  const result0     = envelope?.results?.[0];
-  const innerStatus = result0?.status_code ?? result0?.statusCode ?? 200;
-  const content: string = result0?.content ?? result0?.html ?? "";
-
-  logger.debug(
-    `[redfin] inner=${innerStatus} content=${content.length}ch url=${targetUrl}`
-  );
-
-  if (innerStatus === 401) throw new Error("OXYLABS_AUTH_FAILED");
-  if (innerStatus === 403 || innerStatus === 405 || innerStatus === 613) {
-    logger.warn(`[redfin] Inner ${innerStatus} for ${targetUrl}`);
-    return null;
-  }
-  if (innerStatus === 429) {
-    logger.warn("[redfin] Inner 429 — waiting 10s");
-    await sleep(10_000);
-    return null;
-  }
-  if (!content) {
-    logger.warn(`[redfin] Empty content for ${targetUrl}`);
-    return null;
-  }
-
-  return content;
+  return result.content;
 }
 
 // ── Block detection (for HTML fallback path only) ─────────────────────────────
@@ -474,8 +353,8 @@ export class RedfinScraper extends BaseScraper {
     logger.info(`[redfin] Using GIS JSON API — no HTML rendering`);
     logger.info(`[redfin] Phase 2 AVM: avmHistoricalData → belowTheFold → HTML fallback`);
 
-    if (!OXYLABS_USERNAME || !OXYLABS_PASSWORD) {
-      logger.error("[redfin] OXYLABS_USERNAME / OXYLABS_PASSWORD missing in .env");
+    if (!(process.env.OXYLABS_USERNAME && process.env.OXYLABS_PASSWORD) && !process.env.OXYLABS_API_KEY) {
+      logger.error("[redfin] No Oxylabs credentials in .env — only direct requests will work");
     }
   }
 
@@ -914,7 +793,7 @@ export class RedfinScraper extends BaseScraper {
 
       let raw: string | null = null;
       try {
-        raw = await oxylabsFetch(gisUrl, false);
+        raw = await oxylabsFetch(gisUrl, false, true);
       } catch (err: any) {
         if (err?.message === "OXYLABS_AUTH_FAILED") {
           logger.error("[redfin] Auth failed — aborting run");
@@ -1211,7 +1090,7 @@ export class RedfinScraper extends BaseScraper {
 
       let raw: string | null = null;
       try {
-        raw = await oxylabsFetch(csvUrl, false);
+        raw = await oxylabsFetch(csvUrl, false, true);
       } catch (err: any) {
         if (err?.message === "OXYLABS_AUTH_FAILED") {
           logger.error("[redfin] Auth failed — aborting CSV status fetch");

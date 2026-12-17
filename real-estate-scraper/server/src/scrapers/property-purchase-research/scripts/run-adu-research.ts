@@ -21,6 +21,7 @@ import {
   CB_BACKFILL_BATCH_SIZE,
 } from "../sources/coldwellbanker-adu.scraper";
 import { logger } from "../../../utils/logger";
+import { logOxylabsUsage } from "../../shared/oxylabs";
 import { getLastBackfillStatus } from "../../../utils/backfill-store";
 import { ADU_KEYWORDS, TARGET_STATES } from "../core/adu-keywords";
 import {
@@ -197,6 +198,7 @@ export async function runAduResearch(): Promise<void> {
         `Outputs incrementally streamed to CSV, JSON, and Google Sheets`,
       );
     }
+    logOxylabsUsage("[adu] Oxylabs usage —");
     logger.info("═".repeat(60));
   } catch (err: any) {
     logger.error(`ADU Research scraper failed: ${err}`);

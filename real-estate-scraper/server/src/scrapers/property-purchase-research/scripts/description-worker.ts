@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { DelayedError, Job } from 'bullmq';
 import { createDescriptionWorker } from '../../../utils/queue';
 import { logger } from '../../../utils/logger';
+import { logOxylabsUsage } from '../../shared/oxylabs';
 import { AduResearchListing } from '../core/adu-research.parser';
 import { aduRunState } from '../core/adu-run-state';
 import {
@@ -290,3 +291,6 @@ export const worker = createDescriptionWorker(async (job, token) => {
 });
 
 logger.info(`[worker] Description queue worker started successfully.`);
+
+// The worker runs for days, so report Oxylabs usage every 30 minutes
+setInterval(() => logOxylabsUsage('[worker] Oxylabs usage —'), 30 * 60 * 1000).unref();

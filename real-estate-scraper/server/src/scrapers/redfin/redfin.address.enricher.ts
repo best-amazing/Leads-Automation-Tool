@@ -58,13 +58,11 @@
 //   redfin_enricher_btf_<propertyId>.json
 // ─────────────────────────────────────────────────────────────────────────────
 
-import * as https from "https";
-import * as http  from "http";
-import * as zlib  from "zlib";
 import * as fs    from "fs";
 import * as path  from "path";
 
 import { logger } from "../../utils/logger";
+import { oxylabsFetchDetailed } from "../shared/oxylabs";
 import { sleep  } from "../../utils/browser";
 import {
   parseAvmHistoricalData,
@@ -76,10 +74,6 @@ import {
 
 // ── Env / constants ───────────────────────────────────────────────────────────
 
-const OXYLABS_ENDPOINT   = "realtime.oxylabs.io";
-const OXYLABS_PATH       = "/v1/queries";
-const OXYLABS_USERNAME   = process.env.OXYLABS_USERNAME ?? "";
-const OXYLABS_PASSWORD   = process.env.OXYLABS_PASSWORD ?? "";
 const REQUEST_TIMEOUT_MS = 90_000;
 const BETWEEN_STEP_MS    = 1_200;   // polite gap between sequential API calls
 const BETWEEN_LOOKUP_MS  = 2_500;   // polite gap between batch lookups
@@ -217,174 +211,53 @@ function buildAboveTheFoldUrl(urlPath: string): string {
 // All Redfin stingray endpoints are plain JSON — no WAF, no browser needed.
 // render:false keeps requests fast and avoids browser spin-up costs.
 
-async function decompressBuffer(buf: Buffer, encoding: string): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const enc = encoding.toLowerCase().trim();
-    if (enc === "gzip" || enc === "x-gzip") {
-      zlib.gunzip(buf, (err, r) => (err ? reject(err) : resolve(r)));
-    } else if (enc === "deflate") {
-      zlib.inflate(buf, (err, r) => {
-        if (err) zlib.inflateRaw(buf, (e2, r2) => (e2 ? reject(e2) : resolve(r2)));
-        else resolve(r);
-      });
-    } else if (enc === "br") {
-      zlib.brotliDecompress(buf, (err, r) => (err ? reject(err) : resolve(r)));
-    } else {
-      resolve(buf);
-    }
-  });
-}
-
 async function oxylabsFetch(targetUrl: string): Promise<string | null> {
-  if (!OXYLABS_USERNAME || !OXYLABS_PASSWORD) {
-    logger.error(
-      "[redfin-enricher] Oxylabs credentials missing — set OXYLABS_USERNAME / OXYLABS_PASSWORD"
-    );
-    return null;
-  }
-
-  // Log only the Oxylabs username and a masked password for debugging.
-  logger.info(
-    `[redfin-enricher] Oxylabs auth user=${OXYLABS_USERNAME} pass=${OXYLABS_PASSWORD ? "***" : "MISSING"}`
-  );
-
   // Redfin's autocomplete endpoint (stingray/do/) checks for browser-like
   // headers and returns Oxylabs error 613 (site blocked) when they're absent.
-  // We inject headers that mimic a real Chrome XHR request:
-  //   Referer    — must look like it came from a Redfin search page
-  //   Accept     — JSON XHR accept header
-  //   X-Requested-With — standard XHR marker Redfin checks for on /do/ endpoints
-  //
-  // The other stingray endpoints (/api/gis, /api/home/details/*) don't need
-  // these — they sit behind a different path prefix with no bot check.
+  // We inject headers that mimic a real Chrome XHR request. The other stingray
+  // endpoints (/api/gis, /api/home/details/*) don't need them.
   const isAutocomplete = targetUrl.includes("/stingray/do/");
-  const payload: Record<string, any> = {
-    source:          "universal",
-    url:             targetUrl,
-    // render:false — all stingray endpoints are plain JSON, no browser needed
-    geo_location:    "United States",
-    user_agent_type: "desktop_chrome",
-    ...(isAutocomplete ? {
-      headers: {
-        "Referer":           "https://www.redfin.com/",
-        "Accept":            "application/json, text/plain, */*",
-        "Accept-Language":   "en-US,en;q=0.9",
-        "X-Requested-With":  "XMLHttpRequest",
-        "Sec-Fetch-Site":    "same-origin",
-        "Sec-Fetch-Mode":    "cors",
-        "Sec-Fetch-Dest":    "empty",
-      },
-    } : {}),
+  const xhrHeaders = {
+    "Referer":           "https://www.redfin.com/",
+    "Accept":            "application/json, text/plain, */*",
+    "Accept-Language":   "en-US,en;q=0.9",
+    "X-Requested-With":  "XMLHttpRequest",
+    "Sec-Fetch-Site":    "same-origin",
+    "Sec-Fetch-Mode":    "cors",
+    "Sec-Fetch-Dest":    "empty",
   };
 
-  const bodyStr = JSON.stringify(payload);
-  const authStr = Buffer.from(`${OXYLABS_USERNAME}:${OXYLABS_PASSWORD}`).toString("base64");
-
-  const rawResp = await new Promise<{ status: number; body: string }>(
-    (resolve, reject) => {
-      const req = https.request(
-        {
-          hostname: OXYLABS_ENDPOINT,
-          path:     OXYLABS_PATH,
-          method:   "POST",
-          family:   4,
-          headers:  {
-            "Content-Type":    "application/json",
-            "Authorization":   `Basic ${authStr}`,
-            "Content-Length":  Buffer.byteLength(bodyStr).toString(),
-            "Accept-Encoding": "gzip, deflate, br",
-          },
-        },
-        (res: http.IncomingMessage) => {
-          const chunks: Buffer[] = [];
-          res.on("data", (c: Buffer) => chunks.push(c));
-          res.on("end", async () => {
-            const buf      = Buffer.concat(chunks);
-            const encoding = (res.headers["content-encoding"] ?? "").trim();
-            let dec: Buffer;
-            try { dec = encoding ? await decompressBuffer(buf, encoding) : buf; }
-            catch { dec = buf; }
-            resolve({ status: res.statusCode ?? 0, body: dec.toString("utf-8") });
-          });
-          res.on("error", reject);
-        }
-      );
-
-      req.setTimeout(REQUEST_TIMEOUT_MS, () =>
-        req.destroy(new Error("Oxylabs request timed out"))
-      );
-      req.on("error", reject);
-      req.write(bodyStr);
-      req.end();
-    }
-  );
-
-  if (rawResp.status === 401) {
-    logger.error("[redfin-enricher] Oxylabs 401 — bad credentials");
-    throw new Error("OXYLABS_AUTH_FAILED");
+  // render:false — all stingray endpoints are plain JSON, no browser needed.
+  // 403/404/405 are permanent; 613 usually means a missing header.
+  const result = await oxylabsFetchDetailed(targetUrl, {
+    loggerScope:      "redfin-enricher",
+    render:           false,
+    userAgentType:    "desktop_chrome",
+    minContentLength: 1,
+    blockedStatuses:  [403, 404, 405, 613],
+    retryOn403:       false,
+    maxRetries:       1,
+    requestTimeoutMs: REQUEST_TIMEOUT_MS,
+    ...(isAutocomplete ? { targetHeaders: xhrHeaders } : {}),
+  });
+  if (result.reason === "auth") throw new Error("OXYLABS_AUTH_FAILED");
+  if (result.reason === "no-credentials") {
+    logger.error("[redfin-enricher] No Oxylabs credentials in .env (OXYLABS_USERNAME/OXYLABS_PASSWORD or OXYLABS_API_KEY)");
   }
-  if (rawResp.status === 429) {
-    logger.warn("[redfin-enricher] Oxylabs 429 — rate limited, waiting 10s");
-    await sleep(10_000);
-    return null;
-  }
-  if (rawResp.status !== 200) {
-    logger.warn(`[redfin-enricher] Oxylabs HTTP ${rawResp.status}`);
-    return null;
-  }
-
-  let envelope: any;
-  try { envelope = JSON.parse(rawResp.body); } catch {
-    logger.warn("[redfin-enricher] Could not parse Oxylabs envelope");
-    return null;
-  }
-
-  const result0     = envelope?.results?.[0];
-  const innerStatus = result0?.status_code ?? result0?.statusCode ?? 200;
-  const content: string = result0?.content ?? result0?.html ?? "";
-
-  logger.debug(
-    `[redfin-enricher] inner=${innerStatus} content=${content.length}ch url=${targetUrl}`
-  );
-
-  if (innerStatus === 401) throw new Error("OXYLABS_AUTH_FAILED");
-  if ([403, 404, 405].includes(innerStatus)) {
-    logger.warn(`[redfin-enricher] Inner ${innerStatus} (permanent block) for ${targetUrl}`);
-    return null;
-  }
-  if (innerStatus === 613) {
-    // 613 = Oxylabs "target blocked this request" — often transient (IP flagged).
-    // Headers fix above should prevent this for autocomplete; if it still fires,
-    // the caller will see null and can retry or fall back.
-    logger.warn(
-      `[redfin-enricher] Inner 613 (Oxylabs blocked by target) for ${targetUrl}\n` +
-      `[redfin-enricher]   This is usually a missing/wrong header. ` +
-      `Check Referer and X-Requested-With are set for /stingray/do/ endpoints.`
-    );
-    return null;
-  }
-  if (innerStatus === 429) {
-    logger.warn("[redfin-enricher] Inner 429 — waiting 10s");
-    await sleep(10_000);
-    return null;
-  }
-  if (!content) {
-    logger.warn(`[redfin-enricher] Empty content for ${targetUrl}`);
-    return null;
-  }
+  const content = result.content;
+  if (!content) return null;
 
   // Guard: if Redfin returned an HTML page instead of JSON (can happen when
   // the endpoint path is wrong or the request is blocked), bail out before
   // the caller tries to JSON.parse it and emits a misleading parse error.
   const sniff = content.trimStart();
-  if (sniff.startsWith("<") || sniff.startsWith("<!")) {
+  if (sniff.startsWith("<")) {
     logger.warn(
       `[redfin-enricher] Got HTML instead of JSON (${content.length}ch) for ${targetUrl} — ` +
-      `inner=${innerStatus}. Check endpoint path and params.`
+      `inner=${result.status}. Check endpoint path and params.`
     );
     return null;
   }
-
   return content;
 }
 

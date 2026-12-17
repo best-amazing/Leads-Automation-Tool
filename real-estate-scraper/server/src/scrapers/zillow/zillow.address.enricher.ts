@@ -20,21 +20,15 @@
 //
 // ─────────────────────────────────────────────────────────────────────────────
 
-import * as https from "https";
-import * as http  from "http";
-import * as zlib  from "zlib";
 import * as fs    from "fs";
 import * as path  from "path";
 
 import { logger } from "../../utils/logger";
 import { sleep  } from "../../utils/browser";
+import { oxylabsFetch as oxylabsFetchShared } from "../shared/oxylabs";
 
 // ── Env / constants ───────────────────────────────────────────────────────────
 
-const OXYLABS_ENDPOINT   = "realtime.oxylabs.io";
-const OXYLABS_PATH       = "/v1/queries";
-const OXYLABS_USERNAME   = process.env.OXYLABS_USERNAME ?? "";
-const OXYLABS_PASSWORD   = process.env.OXYLABS_PASSWORD ?? "";
 const REQUEST_TIMEOUT_MS = 90_000;
 const BETWEEN_LOOKUP_MS  = 2_500;   // polite gap between batch requests
 const DEBUG_SAVE         = process.env.ZILLOW_ENRICHER_DEBUG === "true";
@@ -153,112 +147,17 @@ function buildZillowDetailUrl(addressSlug: string): string {
 
 // ── Oxylabs fetch ─────────────────────────────────────────────────────────────
 
-function oxylabsFetch(targetUrl: string, sessionId?: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    if (!OXYLABS_USERNAME || !OXYLABS_PASSWORD) {
-      logger.error("[zillow-enricher] Oxylabs credentials missing (OXYLABS_USERNAME / OXYLABS_PASSWORD)");
-      resolve(null);
-      return;
-    }
-
-    const payload = {
-      source:          "universal",
-      url:             targetUrl,
-      render:          "html",
-      geo_location:    "United States",
-      user_agent_type: "desktop",
-      ...(sessionId ? { session_id: sessionId } : {}),
-    };
-
-    const bodyStr = JSON.stringify(payload);
-    const authStr = Buffer.from(`${OXYLABS_USERNAME}:${OXYLABS_PASSWORD}`).toString("base64");
-
-    const req = https.request(
-      {
-        hostname: OXYLABS_ENDPOINT,
-        path:     OXYLABS_PATH,
-        method:   "POST",
-        family:   4,
-        headers:  {
-          "Content-Type":   "application/json",
-          "Authorization":  `Basic ${authStr}`,
-          "Content-Length": Buffer.byteLength(bodyStr).toString(),
-        },
-      },
-      (res: http.IncomingMessage) => {
-        const enc    = (res.headers["content-encoding"] ?? "").toLowerCase();
-        logger.debug(
-          `[zillow-enricher] [sock] response headers — status=${res.statusCode ?? 0} ` +
-          `enc=${enc || "identity"} content-length=${res.headers["content-length"] ?? "?"}`
-        );
-        const chunks: Buffer[] = [];
-        const stream =
-          enc === "gzip"    ? res.pipe(zlib.createGunzip())           :
-          enc === "deflate" ? res.pipe(zlib.createInflate())          :
-          enc === "br"      ? res.pipe(zlib.createBrotliDecompress()) :
-          res as any;
-
-        let chunkCount = 0;
-        let totalBytes = 0;
-        (stream as NodeJS.ReadableStream).on("data", (c: Buffer) => {
-          chunks.push(c);
-          chunkCount++;
-          totalBytes += c.length;
-          if (chunkCount === 1 || chunkCount % 100 === 0) {
-            logger.debug(`[zillow-enricher] [sock] chunk #${chunkCount} (+${c.length} B, total ${totalBytes} B)`);
-          }
-        });
-        (stream as NodeJS.ReadableStream).on("end", () => {
-          logger.debug(`[zillow-enricher] [sock] end — total ${totalBytes} B`);
-          const raw    = Buffer.concat(chunks).toString("utf-8");
-          const status = res.statusCode ?? 0;
-
-          if (status === 401) { logger.error("[zillow-enricher] Oxylabs 401 — bad credentials"); resolve(null); return; }
-          if (status === 429) { logger.warn("[zillow-enricher] Oxylabs 429 — rate limited");     resolve(null); return; }
-          if (status !== 200) { logger.warn(`[zillow-enricher] Oxylabs HTTP ${status}`);          resolve(null); return; }
-
-          let parsed: any;
-          try { parsed = JSON.parse(raw); } catch {
-            logger.warn("[zillow-enricher] Could not parse Oxylabs envelope"); resolve(null); return;
-          }
-
-          const result      = parsed?.results?.[0];
-          const content     = result?.content ?? "";
-          const innerStatus = result?.status_code ?? 0;
-
-          if (innerStatus === 403 || innerStatus === 429) {
-            logger.warn(`[zillow-enricher] Zillow returned ${innerStatus} via Oxylabs`);
-            resolve(null); return;
-          }
-          if (!content || content.length < 3_000) {
-            logger.warn(`[zillow-enricher] Short content (${content.length} chars)`);
-            resolve(null); return;
-          }
-
-          resolve(content);
-        });
-
-        (stream as NodeJS.ReadableStream).on("error", (err: any) => { resolve(null); });
-      }
-    );
-
-    req.setTimeout(REQUEST_TIMEOUT_MS, () => { req.destroy(); resolve(null); });
-
-    // Hard wall-clock deadline — guarantees the promise resolves even if the
-    // socket idle timer keeps resetting because the server trickles bytes.
-    const deadline = setTimeout(() => {
-      logger.warn(`[zillow-enricher] Oxylabs deadline exceeded (${REQUEST_TIMEOUT_MS / 1_000}s) — aborting`);
-      req.destroy(); resolve(null);
-    }, REQUEST_TIMEOUT_MS);
-
-    req.on("error", (err: any) => { logger.error(`[zillow-enricher] ${err.message}`); resolve(null); });
-
-    // Catch-all: any close (normal, reset, or half-close mid-body) settles the
-    // promise. Resolving twice is a no-op, so this is safe alongside 'end'.
-    req.on("close", () => { clearTimeout(deadline); logger.debug("[zillow-enricher] [sock] close"); resolve(null); });
-    req.write(bodyStr);
-    req.end();
-    logger.debug(`[zillow-enricher] [sock] request sent — ${targetUrl}`);
+async function oxylabsFetch(targetUrl: string, sessionId?: string): Promise<string | null> {
+  // One attempt per address: a 403/429 or a short page just means "no estimate".
+  return oxylabsFetchShared(targetUrl, {
+    loggerScope:      "zillow-enricher",
+    sessionId,
+    render:           true,
+    userAgentType:    "desktop",
+    minContentLength: 3_000,
+    retryOn403:       false,
+    maxRetries:       1,
+    requestTimeoutMs: REQUEST_TIMEOUT_MS,
   });
 }
 
