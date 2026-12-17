@@ -16,6 +16,7 @@ import { CrexiAduScraper } from "../sources/crexi-adu.scraper";
 import { RealtorAduScraper } from "../sources/realtor-adu.scraper";
 import { CreativeListingAduScraper } from "../sources/creative-listing-adu.scraper";
 import { OffmarketAduScraper } from "../sources/offmarket-adu.scraper";
+import { PropwireAduScraper } from "../sources/propwire-adu.scraper";
 import {
   ColdwellBankerAduScraper,
   CB_BACKFILL_BATCH_SIZE,
@@ -105,6 +106,8 @@ export async function runAduResearch(): Promise<void> {
     onMatch: handleMatch,
   });
 
+  const propwire = new PropwireAduScraper({ maxListings });
+
   const coldwell = new ColdwellBankerAduScraper({
     maxListings,
     onMatch: handleMatch,
@@ -165,7 +168,9 @@ export async function runAduResearch(): Promise<void> {
     const redfinResults = await runContinuous(redfin);
     const creativeListingResults = await runContinuous(creativeListing);
     const craigslistResults = await runContinuous(craigslist);
-    // const crexiResults = await runContinuous(crexi);
+    const crexiResults = await runContinuous(crexi);
+    // Propwire needs a valid sign-in (propwire-session.json); without one it skips itself
+    const propwireResults = await runContinuous(propwire);
     // const realtorResults = await runContinuous(realtor);
     // const offmarketResults = await runContinuous(offmarket);
     const zillowResults = await runContinuous(zillow);
@@ -176,7 +181,8 @@ export async function runAduResearch(): Promise<void> {
       ...redfinResults,
       ...creativeListingResults,
       ...craigslistResults,
-      // ...crexiResults,
+      ...crexiResults,
+      ...propwireResults,
       // ...realtorResults,
       // ...offmarketResults,
       ...zillowResults,

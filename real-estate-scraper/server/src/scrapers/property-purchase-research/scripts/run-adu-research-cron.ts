@@ -4,7 +4,8 @@
 // src/server.ts when deployed):
 //   - Tool 1 and Tool 2 sheets: the ADU research run below, on boot and then
 //     whenever the previous run has finished (checked every 10 minutes).
-//   - Deals sheet: deal sourcing once a day (startDealsJob, DEALS_CRON_*).
+//   - Deals sheet: deal sourcing, run like Tool 1/Tool 2 (startDealsJob, DEALS_CRON_*).
+//   - A morning summary alert with yesterday's counts (startDailySummary, DAILY_SUMMARY_*).
 //   - The description worker that writes queued rows to the sheets.
 //
 // Long-lived watchdog for the ADU research scraper.
@@ -135,6 +136,7 @@ export function startAduWatchdog(): void {
     `[adu-cron] Watchdog started — schedule "${SCHEDULE}" (${TIMEZONE}), first run now.`,
   );
   startDealsJob();
+  startDailySummary();
 }
 
 // ── Deal sourcing (task O4.1) ───────────────────────────────────────────────
@@ -222,6 +224,76 @@ function startDealsJob(): void {
     runOnStart,
   );
   logger.info(`[deals-cron] scheduled "${schedule}" (${tz})${write ? ", writes the deals tab" : ", dry run"}${runOnStart ? ", first run now" : ""}`);
+}
+
+// ── Morning summary (task O4.2) ─────────────────────────────────────────────
+// Once a day, an alert (ntfy topic / webhook) with yesterday's numbers:
+// Tool 1 rows, Tool 2 rows, qualified deals and Oxylabs requests.
+//   DAILY_SUMMARY_ENABLED   "false" to turn it off (default on)
+//   DAILY_SUMMARY_SCHEDULE  default "0 8 * * *" (8:00 every morning)
+//   DAILY_SUMMARY_TIMEZONE  default America/New_York
+
+async function dealsQualifiedOn(day: string): Promise<string> {
+  const { spawn } = await import("child_process");
+  const path = await import("path");
+  const script = path.resolve(__dirname, "../../../../scripts/deals/import-deals-csv.ts");
+  return new Promise((resolve) => {
+    let out = "";
+    const child = spawn(process.execPath, ["-r", "ts-node/register/transpile-only", script, "--check-cap", "--date", day], {
+      cwd: path.resolve(__dirname, "../../../.."),
+      env: process.env,
+    });
+    child.stdout.on("data", (d: Buffer) => (out += d.toString()));
+    child.on("close", () => {
+      const m = out.match(/(\d+) of (\d+) qualified/);
+      resolve(m ? `${m[1]} of ${m[2]}` : "unknown");
+    });
+    child.on("error", () => resolve("unknown"));
+  });
+}
+
+export async function buildDailySummary(now = new Date()): Promise<string> {
+  const { countAduRowsForDate } = await import("../../../utils/google-sheets");
+  const { oxylabsRequestsOn } = await import("../../shared/oxylabs");
+  const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  const tz = process.env.DAILY_SUMMARY_TIMEZONE || "America/New_York";
+  const easternDay = yesterday.toLocaleDateString("en-CA", { timeZone: tz }); // YYYY-MM-DD
+  const utcDay = yesterday.toISOString().slice(0, 10);
+  const [tool1, tool2, deals] = await Promise.all([
+    countAduRowsForDate("main", yesterday),
+    countAduRowsForDate("strict", yesterday),
+    dealsQualifiedOn(easternDay),
+  ]);
+  const n = (v: number | null) => (v == null ? "unknown" : String(v));
+  return [
+    `Summary for ${easternDay}`,
+    `Tool 1 rows: ${n(tool1)}`,
+    `Tool 2 rows: ${n(tool2)}`,
+    `Qualified deals: ${deals}`,
+    `Oxylabs requests (${utcDay} UTC): ${oxylabsRequestsOn(utcDay)}`,
+  ].join("\n");
+}
+
+function startDailySummary(): void {
+  if (process.env.DAILY_SUMMARY_ENABLED === "false") return;
+  const schedule = process.env.DAILY_SUMMARY_SCHEDULE || "0 8 * * *";
+  const tz = process.env.DAILY_SUMMARY_TIMEZONE || "America/New_York";
+  new CronJob(
+    schedule,
+    async () => {
+      try {
+        const text = await buildDailySummary();
+        logger.info(`[daily-summary]\n${text}`);
+        sendAlert(text);
+      } catch (err) {
+        logger.error(`[daily-summary] failed: ${err instanceof Error ? err.message : err}`);
+      }
+    },
+    null,
+    true,
+    tz,
+  );
+  logger.info(`[daily-summary] scheduled "${schedule}" (${tz})`);
 }
 
 // ── Direct execution ────────────────────────────────────────────────────────

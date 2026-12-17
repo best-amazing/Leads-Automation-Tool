@@ -676,3 +676,26 @@ async function writeAduResearchToSheetsNow(
     }
   }
 }
+
+/**
+ * Rows on a Tool 1 ("main") or Tool 2 ("strict") tab whose "Date Found" is
+ * `date` (written with toLocaleDateString(), as buildAduSheetRow does).
+ * Null when the tab isn't configured or can't be read. Used by the summary.
+ */
+export async function countAduRowsForDate(target: SheetTarget, date: Date): Promise<number | null> {
+  if (!isSheetTargetConfigured(target)) return null;
+  try {
+    const auth = new google.auth.GoogleAuth({
+      keyFile: getServiceAccountPath(),
+      scopes: ["https://www.googleapis.com/auth/spreadsheets.readonly"],
+    });
+    const sheets = google.sheets({ version: "v4", auth });
+    const { spreadsheetId, title } = await resolveAduTab(sheets, target);
+    const res = await sheets.spreadsheets.values.get({ spreadsheetId, range: tabRange(title, "A:A") });
+    const day = date.toLocaleDateString();
+    return (res.data.values ?? []).filter((r) => String(r?.[0] ?? "") === day).length;
+  } catch (err) {
+    logger.warn(`[sheets:${target}] Could not count rows: ${err instanceof Error ? err.message : err}`);
+    return null;
+  }
+}

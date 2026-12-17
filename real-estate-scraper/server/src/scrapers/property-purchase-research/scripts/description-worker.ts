@@ -278,6 +278,7 @@ export const worker = createDescriptionWorker(async (job, token) => {
     source === 'redfin-adu' ||
     source === 'creative-listing-adu' ||
     source === 'crexi-adu' ||
+    source === 'propwire-adu' ||
     source === 'offmarket-adu'
   ) {
     // These "fast" scrapers already did all the heavy lifting upfront.

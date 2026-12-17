@@ -13,6 +13,7 @@
 // The token is kept in memory and fetched again shortly before it expires, so
 // only the site cookie has to stay valid (it lasts as long as the sign-in).
 // ─────────────────────────────────────────────────────────────────────────────
+import { logger } from "../../utils/logger";
 import * as fs from "fs";
 import * as path from "path";
 import { oxylabsFetchDetailed, OxylabsFetchOptions } from "../shared/oxylabs";
@@ -75,6 +76,8 @@ function cookieContext(cookie: string | undefined) {
 }
 
 let token: { value: string; exp: number } | null = null;
+/** The signed-in account id (sent as x-user-id, as the site does). */
+let userId = "";
 
 async function apiToken(): Promise<string> {
   if (token && token.exp - Date.now() > 10 * 60 * 1000) return token.value;
@@ -89,6 +92,7 @@ async function apiToken(): Promise<string> {
   if (!raw) throw new Error(`Propwire page had no data (${r.reason ?? `HTTP ${r.status}`})`);
   const page = JSON.parse(raw.replace(/&quot;/g, '"').replace(/&#039;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"));
   if (!page?.props?.auth?.user) throw new PropwireSessionError("Propwire session expired (run npm run session:propwire)");
+  userId = String(page.props.auth.user.id ?? "");
   const value = String(page.props.token ?? "");
   let exp = Date.now() + 60 * 60 * 1000;
   try {
@@ -102,6 +106,46 @@ async function apiToken(): Promise<string> {
 interface AutoCompleteEntry { id: number; searchType: string; street?: string; address?: string; city?: string; state?: string; zip?: string }
 
 const houseNumber = (s: string | undefined) => (s ?? "").trim().match(/^(\d+)/)?.[1];
+
+/**
+ * POST api.propwire.com/api/property_search with the session's API token.
+ * Returns the parsed JSON, or null. Cached for `cacheHours` (default 6).
+ */
+export async function propwirePropertySearch(body: Record<string, unknown>, cacheHours = 6): Promise<any | null> {
+  const json = JSON.stringify(body);
+  const r = await oxylabsFetchDetailed("https://api.propwire.com/api/property_search", {
+    ...BASE_OPTS,
+    cacheTtlMs: cacheHours * 60 * 60 * 1000,
+    cacheKey: `propwire:property_search:${json}`,
+    ...forced({
+      Authorization: `Bearer ${await apiToken()}`,
+      "Content-Type": "application/json",
+      Accept: "application/json, text/plain, */*",
+      Origin: "https://propwire.com",
+      Referer: "https://propwire.com/",
+      "sec-fetch-dest": "empty",
+      "sec-fetch-mode": "cors",
+      "sec-fetch-site": "same-site",
+      ...(userId ? { "x-user-id": userId } : {}),
+    }),
+    extraContext: [
+      { key: "force_headers", value: true },
+      { key: "http_method", value: "post" },
+      { key: "content", value: Buffer.from(json).toString("base64") },
+    ],
+  });
+  if (r.status === 401) { token = null; throw new PropwireSessionError("Propwire API token refused"); }
+  if (!r.content) {
+    logger.warn(`[propwire] property_search: HTTP ${r.status ?? "?"} (${r.reason ?? "no content"})`);
+    return null;
+  }
+  try {
+    return JSON.parse(r.content);
+  } catch {
+    logger.warn(`[propwire] property_search: not JSON (HTTP ${r.status}): ${r.content.slice(0, 200)}`);
+    return null;
+  }
+}
 
 export async function propwireAutocomplete(address: string): Promise<AutoCompleteEntry | null> {
   const body = JSON.stringify({ search: address, search_types: ["C", "Z", "N", "T", "A"] });

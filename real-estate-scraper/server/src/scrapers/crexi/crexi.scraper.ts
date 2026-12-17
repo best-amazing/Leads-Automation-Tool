@@ -40,6 +40,8 @@ import { RawListing } from "../../types/listing";
 import { logger } from "../../utils/logger";
 import { parseCrxiListings } from "./crexi.parser";
 import { config } from "../../config";
+import * as cheerio from "cheerio";
+import { oxylabsFetchDetailed } from "../shared/oxylabs";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -479,6 +481,12 @@ export class CrexiScraper extends BaseScraper {
   ): Promise<RawListing[]> {
     if (pageNumber !== 1) return [];
 
+    // Through Oxylabs (rendered page) unless CREXI_USE_BROWSER=true: the
+    // residential proxy the browser path needs went down on 2026-12-17.
+    if ((process.env.OXYLABS_USERNAME || process.env.OXYLABS_API_KEY) && process.env.CREXI_USE_BROWSER !== "true") {
+      return this.scrapeViaOxylabs();
+    }
+
     let browser: Browser | undefined;
 
     try {
@@ -525,6 +533,43 @@ export class CrexiScraper extends BaseScraper {
     }
   }
 
+  /**
+   * Oxylabs path: each search URL sorted newest first, up to MAX_PAGES_PER_URL
+   * rendered pages (Crexi renders 8 cards a page). Already-seen listings are
+   * dropped later by the lead dedupe, so reading the newest pages each run is
+   * enough to catch new ones.
+   */
+  private async scrapeViaOxylabs(): Promise<RawListing[]> {
+    const all: RawListing[] = [];
+    // Cost: one rendered request per page (8 listings). Defaults keep it to
+    // about 20 URLs × 2 pages every 6 hours.
+    const pages = Number(process.env.CREXI_OXYLABS_PAGES ?? 2);
+    const cacheMs = Number(process.env.CREXI_CACHE_HOURS ?? 6) * 60 * 60 * 1000;
+    const states = (process.env.ADU_TARGET_STATES ?? "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+    const urls = SEARCH_URLS.filter((u) => !states.length || states.includes(u.match(/\/properties\/([A-Z]{2})\//i)?.[1]?.toUpperCase() ?? ""));
+    for (const [i, base] of urls.entries()) {
+      const sorted = base.includes("sort=") ? base : `${base}${base.includes("?") ? "&" : "?"}sort=CreatedDateDescending`;
+      for (let p = 1; p <= pages; p++) {
+        const url = p === 1 ? sorted : `${sorted}&page=${p}`;
+        const r = await oxylabsFetchDetailed(url, {
+          loggerScope: "crexi",
+          render: true,
+          minContentLength: 5_000,
+          maxRetries: 1,
+          cacheTtlMs: cacheMs,
+          extraPayload: { browser_instructions: [{ type: "wait", wait_time_s: 8 }] },
+        });
+        const cards = parseCrexiCards(r.content ?? "", url);
+        logger.info(`[crexi] URL ${i + 1}/${urls.length} page ${p}: ${cards.length} listing(s)${r.reason ? ` (${r.reason})` : ""}`);
+        all.push(...cards);
+        if (cards.length === 0) break;
+      }
+    }
+    const deduped = this.dedupeListings(all);
+    logger.info(`[crexi] Total: ${deduped.length} unique listings`);
+    return deduped;
+  }
+
   protected shouldContinue(pageNumber: number): boolean {
     return pageNumber <= 1;
   }
@@ -556,4 +601,36 @@ export class CrexiScraper extends BaseScraper {
       fs.writeFileSync(path.join(dir, `crexi_${label}.html`), html);
     } catch {}
   }
+}
+/** Listing cards ("cui-card") on a rendered Crexi search page. */
+export function parseCrexiCards(html: string, sourceUrl: string): RawListing[] {
+  const $ = cheerio.load(html);
+  const out: RawListing[] = [];
+  $("cui-card").each((_, card) => {
+    const link = $(card).find("a[href*=\"/properties/\"]").filter((_, a) => /^\/properties\/\d+\//.test($(a).attr("href") ?? "")).first();
+    const href = link.attr("href");
+    if (!href) return;
+    const text = $(card).text().replace(/\s+/g, " ").trim();
+    // Address link: <span>street</span><div>City, ST 12345</div>
+    const addrLink = $(card).find("a.cui-card-link").last();
+    const street = addrLink.find("span").first().text().replace(/\s+/g, " ").trim();
+    const cityLine = addrLink.find("div div").first().text().replace(/\s+/g, " ").trim();
+    const cm = cityLine.match(/^(.+?),\s*([A-Z]{2})\s*(\d{5})?/);
+    // The price sits in its own element ("$475,000"); in the card text it runs into the street number
+    const priceText = $(card).find("*").filter((_, e) => /^\$\d{1,3}(?:,\d{3})*$/.test($(e).text().trim())).first().text().trim();
+    const price = Number(priceText.replace(/[$,]/g, ""));
+    const units = Number(text.match(/(\d+)\s+Units?\b/i)?.[1]);
+    out.push({
+      url: `https://www.crexi.com${href.split("?")[0]}`,
+      source: "crexi",
+      sourceUrl,
+      title: text.replace(/^For Sale\s*\$[\d,]+/, "").replace(/Request Info$/, "").trim().slice(0, 200),
+      price: Number.isFinite(price) && price > 0 ? price : undefined,
+      address: [street, cityLine].filter(Boolean).join(", ") || undefined,
+      city: cm?.[1],
+      state: cm?.[2],
+      description: Number.isFinite(units) && units > 0 ? `${units} units. ${text}` : text,
+    } as RawListing);
+  });
+  return out;
 }

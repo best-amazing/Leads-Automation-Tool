@@ -18,6 +18,8 @@ import { aduRunState } from "../core/adu-run-state";
 import {
   loadSeenListings as loadSeenFromDb,
   saveSeenListings as saveSeenToDb,
+  getLastBackfillStatus,
+  saveBackfillStatus,
 } from "../../../utils/backfill-store";
 import { findAduKeyword } from "../core/adu-keywords";
 import { ADU_ZILLOW_MARKETS } from "../core/adu-markets";
@@ -180,9 +182,24 @@ export class ZillowAduScraper extends ZillowScraper {
         firstPage.totalPages ?? zillowCfg.maxPagesPerMarket,
       );
 
-      // Reverse pagination (oldest first) to backfill inventory across batches
-      for (let page = lastPage; page >= 1; page--) {
+      // First sweep of a market: reverse pagination (oldest first) to backfill
+      // the whole inventory across batches. Once a sweep has reached page 1,
+      // later runs walk newest first (results are sorted by days on Zillow)
+      // and stop at the first page with nothing new, so a run only pays for
+      // the new pages. A full sweep is repeated every ZILLOW_RESWEEP_DAYS.
+      const sweepKey = `${this.sourceName}:swept:${market.name}`;
+      const resweepMs = Number(process.env.ZILLOW_RESWEEP_DAYS ?? 7) * 24 * 60 * 60 * 1000;
+      const sweep = await getLastBackfillStatus(sweepKey);
+      const swept = sweep.processedCount === 1 && !!sweep.lastRunAt && Date.now() - sweep.lastRunAt.getTime() < resweepMs;
+      const order = swept
+        ? Array.from({ length: lastPage }, (_, i) => i + 1)
+        : Array.from({ length: lastPage }, (_, i) => lastPage - i);
+      if (swept) logger.info(`[${this.sourceName}] ${market.name}: already swept — newest pages only`);
+      let reachedPage1 = false;
+
+      for (const page of order) {
         if (stopPaging) break;
+        const processedBeforePage = processedThisBatch;
         if (rawScannedForMarket >= this.options.maxListings) break;
         if (processedThisBatch >= BACKFILL_BATCH_SIZE) break;
 
@@ -353,7 +370,17 @@ export class ZillowAduScraper extends ZillowScraper {
           );
         }
 
+        if (page === 1 && processedThisBatch < BACKFILL_BATCH_SIZE) reachedPage1 = true;
+        if (swept && pageListings.length > 0 && processedThisBatch === processedBeforePage) {
+          logger.info(`[${this.sourceName}] ${market.name} page ${page}: nothing new — stopping this market`);
+          break;
+        }
+
         await sleep(jitter(BETWEEN_PAGE_MS));
+      }
+      if (!swept && reachedPage1) {
+        await saveBackfillStatus(sweepKey, 1).catch(() => {});
+        logger.info(`[${this.sourceName}] ${market.name}: full sweep done — next runs read the newest pages only`);
       }
       if (processedThisBatch >= BACKFILL_BATCH_SIZE) break;
       if (global.gc) global.gc();

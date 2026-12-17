@@ -202,8 +202,17 @@ function dailyBudget(): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-function usageFile(): string {
-  return path.join(cacheDir(), `usage-${new Date().toISOString().slice(0, 10)}.json`);
+function usageFile(day = new Date().toISOString().slice(0, 10)): string {
+  return path.join(cacheDir(), `usage-${day}.json`);
+}
+
+/** Oxylabs requests counted on this machine for a UTC day (YYYY-MM-DD). */
+export function oxylabsRequestsOn(day: string): number {
+  try {
+    return Number(JSON.parse(fs.readFileSync(usageFile(day), "utf8")).requests) || 0;
+  } catch {
+    return 0;
+  }
 }
 
 function readDailyCount(): number {

@@ -206,7 +206,9 @@ async function main() {
     // Exit 3 when today's qualified deals already reached the daily cap (used by deals:run)
     if (!SPREADSHEET_ID) return;
     const auth = new google.auth.GoogleAuth({ keyFile: KEY_FILE, scopes: ["https://www.googleapis.com/auth/spreadsheets"] });
-    const day = summarizeDay((await readTab(google.sheets({ version: "v4", auth }))).rows, todayEastern());
+    const dateArg = args[args.indexOf("--date") + 1];
+    const forDate = args.includes("--date") && /^\d{4}-\d{2}-\d{2}$/.test(dateArg ?? "") ? dateArg : todayEastern();
+    const day = summarizeDay((await readTab(google.sheets({ version: "v4", auth }))).rows, forDate);
     console.log(`${day.date}: ${day.qualifiedToday} of ${day.target} qualified deal(s) recorded today`);
     if (day.qualifiedToday >= day.target) process.exitCode = 3;
     return;
