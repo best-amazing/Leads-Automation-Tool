@@ -9,7 +9,7 @@
 import { prisma } from "../../db/client";
 import { logger } from "../../utils/logger";
 import { EstimateSource } from "./address-normalizer";
-import { loopnetAddressMatchesPlatform } from "../../scrapers/loopnet/helpers/address-matcher";
+import { loopnetAddressMatchesPlatform } from "./site-normalizers/loopnet/address-matcher";
 import { Listing } from "@prisma/client";
 
 export interface EstimateMatch {

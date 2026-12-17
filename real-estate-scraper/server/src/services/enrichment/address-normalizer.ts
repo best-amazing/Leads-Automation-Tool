@@ -8,24 +8,24 @@ import { Listing } from "@prisma/client";
 import { logger } from "../../utils/logger";
 
 // Craigslist normalizers
-import { normalizeToZillowFormat as craigslistToZillow } from "../../scrapers/craigslist/helpers/zillow-address-normalizer";
-import { normalizeToRedfinFormat as craigslistToRedfin } from "../../scrapers/craigslist/helpers/redfin-address-normalizer";
-import { normalizeToPropwireFormat as craigslistToPropwire } from "../../scrapers/craigslist/helpers/propwire-address-normalizer";
+import { normalizeToZillowFormat as craigslistToZillow } from "./site-normalizers/craigslist/zillow-address-normalizer";
+import { normalizeToRedfinFormat as craigslistToRedfin } from "./site-normalizers/craigslist/redfin-address-normalizer";
+import { normalizeToPropwireFormat as craigslistToPropwire } from "./site-normalizers/craigslist/propwire-address-normalizer";
 
 // Crexi normalizers
-import { normalizeToZillowFormat as crexiToZillow } from "../../scrapers/crexi/helpers/zillow-address-normalizer";
-import { normalizeToRedfinFormat as crexiToRedfin } from "../../scrapers/crexi/helpers/redfin-address-normalizer";
-import { normalizeToPropwireFormat as crexiToPropwire } from "../../scrapers/crexi/helpers/propwire-address-normalizer";
+import { normalizeToZillowFormat as crexiToZillow } from "./site-normalizers/crexi/zillow-address-normalizer";
+import { normalizeToRedfinFormat as crexiToRedfin } from "./site-normalizers/crexi/redfin-address-normalizer";
+import { normalizeToPropwireFormat as crexiToPropwire } from "./site-normalizers/crexi/propwire-address-normalizer";
 
 // InvestorLift normalizers
-import { normalizeToZillowFormat as investorliftToZillow } from "../../scrapers/investorlift/helpers/zillow-address-normalizer";
-import { normalizeToRedfinFormat as investorliftToRedfin } from "../../scrapers/investorlift/helpers/redfin-address-normalizer";
-import { normalizeToPropwireFormat as investorliftToPropwire } from "../../scrapers/investorlift/helpers/propwire-address-normalizer";
+import { normalizeToZillowFormat as investorliftToZillow } from "./site-normalizers/investorlift/zillow-address-normalizer";
+import { normalizeToRedfinFormat as investorliftToRedfin } from "./site-normalizers/investorlift/redfin-address-normalizer";
+import { normalizeToPropwireFormat as investorliftToPropwire } from "./site-normalizers/investorlift/propwire-address-normalizer";
 
 // Creative Listing normalizers
-import { normalizeToZillowFormat as creativelistingToZillow } from "../../scrapers/creative-listing/helpers/zillow-address-normalizer";
-import { normalizeToRedfinFormat as creativelistingToRedfin } from "../../scrapers/creative-listing/helpers/redfin-address-normalizer";
-import { normalizeToPropwireFormat as creativelistingToPropwire } from "../../scrapers/creative-listing/helpers/propwire-address-normalizer";
+import { normalizeToZillowFormat as creativelistingToZillow } from "./site-normalizers/creative-listing/zillow-address-normalizer";
+import { normalizeToRedfinFormat as creativelistingToRedfin } from "./site-normalizers/creative-listing/redfin-address-normalizer";
+import { normalizeToPropwireFormat as creativelistingToPropwire } from "./site-normalizers/creative-listing/propwire-address-normalizer";
 
 export type EstimateSource = "zillow" | "redfin" | "propwire";
 

@@ -10,10 +10,44 @@ The system follows a modular architecture with clear separation of concerns:
 2. **Configuration** (`src/config/index.ts`) - Centralized configuration for browser settings, scraping limits, filters, and source URLs
 3. **Runner** (`src/runner.ts`) - Main orchestration logic that runs scrapers, applies enrichment, scores deals, and saves to database
 4. **Scrapers** - Modular scrapers for different real estate websites
-4. **Scrapers** - Modular scrapers for different real estate websites (now includes a Zillow scraper)
-5. **Enrichers** - Data enrichment modules (Zillow enricher still present)
+5. **Enrichment** - Address lookups on Zillow, Redfin and Realtor.com for estimates
 6. **Database Layer** - Prisma-based data persistence
 7. **Utilities** - Browser management, logging, and shared helpers
+
+## Where things live
+
+```
+server/
+├── index.ts                     CLI entry (npm run scrape:*)
+├── src/
+│   ├── server.ts, app.ts, api/  HTTP API (Docker entry: src/server.ts)
+│   ├── jobs/, scrape/           scheduled scrape job and its status
+│   ├── runner.ts                runs scrapers, scores deals, saves to the database
+│   ├── config/  db/  types/  utils/  lib/deed-data/
+│   ├── scrapers/
+│   │   ├── shared/oxylabs.ts    the one Oxylabs client every scraper uses
+│   │   ├── <site>/              one folder per site: <site>.scraper.ts, <site>.parser.ts,
+│   │   │                        and <site>.address.enricher.ts for estimate lookups
+│   │   └── property-purchase-research/   sheets 1 and 2 (Tool 1 / Tool 2) pipeline:
+│   │       core/ filters/ sources/ tests/ and scripts/ (runners, cron, worker, sheet maintenance)
+│   └── services/
+│       ├── *-enrichment.service.ts
+│       └── enrichment/          address normaliser and estimate matcher,
+│                                with the per-site normalisers in site-normalizers/
+├── scripts/
+│   ├── console/                 browser console scripts (tool1, tool2, deals, tools …)
+│   ├── sheets/                  CSV/JSON imports into the sheets, skiplists, backfills
+│   ├── deals/                   deal-sourcing pipeline (rules, import, Oxylabs probe)
+│   ├── checks/                  smoke checks (Oxylabs, Redis queue, inventory)
+│   ├── facebook/  sessions/  misc/
+├── docs/                        plans, task sheets and this file
+├── prisma/                      database schema
+├── data/                        git-ignored: imported batch CSVs, debug captures
+└── logs/                        git-ignored: run logs and CSV/JSON outputs
+```
+
+Every runnable script has an npm script in package.json. `npm run typecheck` type-checks
+`src/`, `index.ts` and `scripts/` together (tsconfig.scripts.json).
 
 ## Folder Structure and File Descriptions
 
@@ -23,13 +57,13 @@ The system follows a modular architecture with clear separation of concerns:
 
 - **`package.json`** - Node.js project configuration with scripts for different scraping sources (craigslist, facebook, crexi, etc.), database operations, and enrichment tasks. Uses TypeScript, Playwright for browser automation, Prisma for database, and various utilities.
 
-- **`tsconfig.json`** - TypeScript configuration targeting ES2022, with strict mode enabled and includes for src/ and index.ts.
+- **`tsconfig.json`** - TypeScript configuration targeting ES2022, with strict mode enabled and includes for src/ and index.ts. `tsconfig.scripts.json` adds `scripts/` for type checking.
 
 - **`docker-compose.yaml`** - Defines services for PostgreSQL database, Adminer (database UI), and Redis. Used for local development environment.
 
 - **`polyfill-file.js`** - Provides a polyfill for the global `File` constructor, which is needed for some browser automation libraries. Dynamically imports fetch-blob for full implementation.
 
-- **`facebook-session.json`** - Stores Facebook session cookies for authentication when scraping Facebook marketplace or groups.
+- **`facebook-session.json`** - Stores Facebook session cookies for authentication (git-ignored; create it with `npm run session:facebook`).
 
 - **`prisma/schema.prisma`** - Prisma database schema defining the `Listing` model with fields for property details, enrichment data, and deal scoring.
 
@@ -48,13 +82,8 @@ Central configuration file containing all runtime settings:
 
 - **`repository.ts`** - Database operations layer. Provides `upsertListing` and `upsertMany` functions for saving scraped listings. Handles deduplication by URL and preserves enrichment data on updates.
 
-#### `enrichers/zillow/`
-- **`index.enricher.ts`** - Exports the main enrichment functions for integration with the runner.
-- **`zillow.enricher.ts`** - Core Zillow enrichment logic. Uses Zillow's autocomplete API to resolve addresses to ZPIDs, then fetches property details to extract zestimates. Implements rate limiting and cookie management to avoid detection.
-
-- **`test.ts`** and **`test.debug.ts`** - Test scripts for validating Zillow enrichment functionality.
-
-Note: Zillow is implemented in two places now — as an independent scraper under `src/scrapers/zillow/` (parser + scraper) for extracting search/listing results, and as an enricher under `src/enrichers/zillow/` for resolving addresses → ZPID → zestimates. The runner applies the enricher to scraper results before scoring and DB upsert.
+#### Estimate lookups
+Address → estimate lookups live next to each scraper: `src/scrapers/zillow/zillow.address.enricher.ts`, `src/scrapers/redfin/redfin.address.enricher.ts` and `src/scrapers/realtor/realtor.address.enricher.ts`. All Oxylabs traffic goes through `src/scrapers/shared/oxylabs.ts`.
 
 #### `scrapers/`
 - **`base.scraper.ts`** - Abstract base class for all scrapers. Provides common functionality like pagination, deduplication, filtering, browser management, and result limits. Subclasses implement `scrapePage` method.

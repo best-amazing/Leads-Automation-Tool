@@ -144,3 +144,12 @@ investorlift-session.json
 
 # Service account keys
 amazing-properties-*.json
+
+# Oxylabs response cache (deal sourcing)
+.oxylabs-cache/
+
+# Batch CSVs, imported data and debug captures (kept locally, never committed)
+/data/
+
+# Facebook login session (cookies)
+facebook-session.json
