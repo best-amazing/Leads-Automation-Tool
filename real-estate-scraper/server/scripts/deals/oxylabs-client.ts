@@ -63,6 +63,10 @@ export interface FetchOptions {
   /** Skip the disk cache. */
   noCache?: boolean;
   timeoutMs?: number;
+  /** Try a plain request first and spend an Oxylabs request only when the site refuses it. */
+  directFirst?: boolean;
+  /** Extra headers for the plain request (directFirst). */
+  directHeaders?: Record<string, string>;
 }
 
 const counts = { search: 0, fetch: 0, cacheHits: 0, retries: 0, failures: 0 };
@@ -218,6 +222,8 @@ export async function fetchPage(
       minContentLength: 0,
       blockedStatuses: [],
       maxRetries: 3,
+      directFirst: opts.directFirst,
+      directHeaders: opts.directHeaders,
       cacheTtlMs: opts.noCache ? undefined : PAGE_CACHE_TTL_MS,
     });
   });

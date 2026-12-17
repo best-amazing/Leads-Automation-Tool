@@ -67,7 +67,10 @@
     "console:parse-table": "ts-node --transpile-only scripts/sheets/parse-table-to-csv.ts",
     "diagnose:inventory": "ts-node --transpile-only scripts/checks/diagnose-inventory.ts",
     "facebook:post-comments": "ts-node --transpile-only scripts/facebook/post-facebook-comments.ts",
-    "typecheck": "tsc -p tsconfig.scripts.json"
+    "typecheck": "tsc -p tsconfig.scripts.json",
+    "deals:scrape": "ts-node --transpile-only scripts/deals/scrape.ts",
+    "deals:lookup": "ts-node --transpile-only scripts/deals/lookup.ts",
+    "deals:run": "ts-node --transpile-only scripts/deals/run.ts"
   },
   "dependencies": {
     "@prisma/client": "^5.13.0",

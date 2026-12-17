@@ -32,6 +32,7 @@ import * as zlib from "zlib";
 import * as fs from "fs";
 import * as path from "path";
 import * as crypto from "crypto";
+import * as dns from "dns";
 
 import { logger } from "../../utils/logger";
 import { sleep } from "../../utils/browser";
@@ -42,6 +43,9 @@ const OXYLABS_PATH = "/v1/queries";
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_MIN_CONTENT_LENGTH = 5_000;
+const NETWORK_RETRIES = 3;
+// Read each time so tests can shorten it
+const networkRetryDelayMs = () => Number(process.env.OXYLABS_NETWORK_RETRY_MS ?? 5_000);
 const DIRECT_TIMEOUT_MS = 30_000;
 const DIRECT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -247,6 +251,25 @@ function writeCache(url: string, opts: OxylabsFetchOptions, content: string) {
   }
 }
 
+// ── DNS ─────────────────────────────────────────────────────────────────────
+// Some networks' DNS drops Oxylabs' host now and then (it is a CNAME to
+// another domain). When the system lookup fails, ask public resolvers.
+
+const publicResolver = new dns.Resolver({ timeout: 5_000, tries: 2 });
+publicResolver.setServers(["1.1.1.1", "8.8.8.8", "9.9.9.9"]);
+
+function lookupWithFallback(hostname: string, options: dns.LookupOptions, callback: (...args: any[]) => void) {
+  dns.lookup(hostname, options, (err, address, family) => {
+    if (!err) return callback(null, address, family);
+    publicResolver.resolve4(hostname, (err2, addresses) => {
+      if (err2 || !addresses?.length) return callback(err);
+      logger.debug(`[oxylabs] system DNS failed for ${hostname} (${err.code}); using ${addresses[0]} from public DNS`);
+      if ((options as any)?.all) return callback(null, addresses.map((a) => ({ address: a, family: 4 })));
+      callback(null, addresses[0], 4);
+    });
+  });
+}
+
 // ── block detection ─────────────────────────────────────────────────────────
 
 const BLOCK_SIGNALS = [
@@ -321,6 +344,7 @@ const httpsTransport: OxylabsTransport = (payload, authHeader, timeoutMs) =>
         path: OXYLABS_PATH,
         method: "POST",
         family: 4,
+        lookup: lookupWithFallback,
         headers: {
           "Content-Type": "application/json",
           Authorization: authHeader,
@@ -420,13 +444,19 @@ async function attemptOxylabs(
 
     bump(scope, "requests");
     addDailyCount();
-    let resp: { status: number; body: string };
-    try {
-      resp = await transport(payload, cred.header, opts.requestTimeoutMs);
-    } catch (err: any) {
-      logger.warn(`${tag} Oxylabs request failed: ${err.message}`);
-      bump(scope, "failed");
-      return { kind: "fail", reason: "network" };
+    let resp: { status: number; body: string } | undefined;
+    // A dropped connection or a DNS hiccup is worth two quick retries; it isn't a rate limit
+    for (let netTry = 0; !resp; netTry++) {
+      try {
+        resp = await transport(payload, cred.header, opts.requestTimeoutMs);
+      } catch (err: any) {
+        logger.warn(`${tag} Oxylabs request failed: ${err.message}`);
+        if (netTry >= NETWORK_RETRIES) {
+          bump(scope, "failed");
+          return { kind: "fail", reason: "network" };
+        }
+        await sleep(networkRetryDelayMs() * (netTry + 1));
+      }
     }
 
     if (resp.status === 429 && /quota/i.test(resp.body)) {

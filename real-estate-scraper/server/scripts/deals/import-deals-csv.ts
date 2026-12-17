@@ -55,6 +55,8 @@ let TAB = process.env.DEALS_SHEET_NAME?.trim() || "Deals";
 const colLetter = (n: number): string => (n > 26 ? colLetter(Math.floor((n - 1) / 26)) : "") + String.fromCharCode(65 + ((n - 1) % 26));
 const lastColLetter = colLetter(DEAL_SHEET_HEADERS.length);
 const range = (r: string) => `'${TAB.replace(/'/g, "''")}'!${r}`;
+/** 0-based index of the header row, found by readTab (rows above it are left alone). */
+let HEADER_ROW = 0;
 
 const MONEY_COLUMNS = [
   "Asking Price", "Agreed Price", "Est. Repairs", "Zillow Est", "Redfin Est",
@@ -82,7 +84,12 @@ async function readTab(sheets: sheets_v4.Sheets): Promise<TabState> {
       dateTimeRenderOption: "FORMATTED_STRING",
     })
   ).data.values ?? []) as (string | number)[][];
-  const [header, ...rows] = values;
+  // The header is row 1 unless the team keeps a note above it (row 1 of the
+  // "Automated Deal Sourcing" tab is "Deal Sourcing Instructions").
+  const found = values.slice(0, 5).findIndex((r) => String(r?.[0] ?? "").trim() === DEAL_SHEET_HEADERS[0]);
+  HEADER_ROW = found >= 0 ? found : 0;
+  const header = values[HEADER_ROW];
+  const rows = values.slice(HEADER_ROW + 1);
   if (header?.length) {
     const want = DEAL_SHEET_HEADERS.join("|");
     const got = header.map((h) => String(h).trim()).join("|");
@@ -162,7 +169,7 @@ async function sortTab(sheets: sheets_v4.Sheets, sheetId: number): Promise<void>
       requests: [
         {
           sortRange: {
-            range: { sheetId, startRowIndex: 1, startColumnIndex: 0, endColumnIndex: DEAL_SHEET_HEADERS.length },
+            range: { sheetId, startRowIndex: HEADER_ROW + 1, startColumnIndex: 0, endColumnIndex: DEAL_SHEET_HEADERS.length },
             sortSpecs: [
               { dimensionIndex: col("Equity"), sortOrder: "DESCENDING" },
             ],
@@ -272,7 +279,7 @@ async function main() {
     const sheetId = await ensureTab(sheets, tab);
     await sheets.spreadsheets.values.append({
       spreadsheetId: SPREADSHEET_ID,
-      range: range("A1"),
+      range: range(`A${HEADER_ROW + 1}`),
       valueInputOption: "USER_ENTERED",
       insertDataOption: "INSERT_ROWS",
       requestBody: { values: toAdd },

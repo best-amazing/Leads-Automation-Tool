@@ -6,6 +6,7 @@ import * as os from "os";
 import * as path from "path";
 
 process.env.OXYLABS_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "oxylabs-test-"));
+process.env.OXYLABS_NETWORK_RETRY_MS = "1";
 process.env.OXYLABS_USERNAME = "user";
 process.env.OXYLABS_PASSWORD = "pass";
 process.env.OXYLABS_API_KEY = "key";
@@ -183,6 +184,19 @@ async function test(name: string, fn: () => Promise<void> | void) {
     assert.equal(first.content, PAGE);
     assert.equal((await oxylabsFetchDetailed(url, { loggerScope: "t", blockedStatuses: [], cacheTtlMs: 60_000 })).via, "oxylabs");
     assert.equal(calls.length, 2);
+  });
+
+  await test("a network error is retried, then reported as network", async () => {
+    let calls = 0;
+    __setOxylabsTransportsForTests({
+      oxylabs: async () => { calls++; if (calls < 3) throw new Error("getaddrinfo ENOTFOUND"); return ok(PAGE); },
+      direct: async () => { throw new Error("unexpected direct call"); },
+    });
+    assert.equal((await oxylabsFetchDetailed("https://a.test/18", { loggerScope: "tnet" })).via, "oxylabs");
+    assert.equal(calls, 3);
+    calls = -10; // always fails
+    assert.equal((await oxylabsFetchDetailed("https://a.test/19", { loggerScope: "tnet" })).reason, "network");
+    assert.equal(calls, -6);
   });
 
   await test("OXYLABS_DAILY_BUDGET stops requests once today's count reaches it", async () => {
