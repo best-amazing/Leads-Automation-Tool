@@ -16,6 +16,9 @@
 //      from the Redfin home page (Zillow's page data doesn't carry ratings;
 //      both sites show GreatSchools ratings). Skipped when Zillow shows the
 //      home as listed, since the deal fails anyway.
+//      Then the Realtor.com estimate (src/scrapers/realtor/realtor.oxylabs.ts)
+//      and the Propwire estimated value (src/scrapers/propwire/propwire.oxylabs.ts,
+//      which needs the cookie saved by npm run session:propwire).
 //   3. Check Result: pass (off market on Zillow and meets the rules checked
 //      here), fail (reason in Check Notes) or manual lookup (Zillow didn't
 //      resolve the address).
@@ -31,6 +34,11 @@ import {
 import { oxylabsFetchDetailed, logOxylabsUsage } from "../../src/scrapers/shared/oxylabs";
 import { lookupRedfinEstimate } from "../../src/scrapers/redfin/redfin.address.enricher";
 import { fetchRedfinSchools, highSchoolOf } from "../../src/scrapers/redfin/redfin.schools";
+import { lookupRealtorViaOxylabs } from "../../src/scrapers/realtor/realtor.oxylabs";
+import { lookupPropwireViaOxylabs, PropwireSessionError } from "../../src/scrapers/propwire/propwire.oxylabs";
+
+/** Set once Propwire can't be used (no session, or it expired), so the run stops trying. */
+let propwireOff = "";
 import { todayEastern } from "./deal-sheet";
 
 const ZILLOW = "https://www.zillow.com";
@@ -224,6 +232,32 @@ export async function lookupDeal(row: DealRow): Promise<DealRow> {
     } catch (err: any) {
       if (err?.message === "OXYLABS_AUTH_FAILED") throw new ZillowUnavailable("Oxylabs rejected the credentials");
       notes.push(`Redfin error: ${err.message}`);
+    }
+
+    // 3. Realtor.com estimate
+    try {
+      const rl = await lookupRealtorViaOxylabs(matched);
+      if (rl.estimate) r["Realtor Est"] = String(rl.estimate);
+      else notes.push(rl.found ? "Realtor estimate not available" : "not found on Realtor.com");
+    } catch (err: any) {
+      notes.push(`Realtor error: ${err.message}`);
+    }
+
+    // 4. Propwire estimated value (needs propwire-session.json)
+    if (propwireOff) notes.push(`Propwire skipped: ${propwireOff}`);
+    else {
+      try {
+        const pw = await lookupPropwireViaOxylabs(matched);
+        if (pw.estimate) r["Propwire Est"] = String(pw.estimate);
+        else notes.push(pw.found ? "Propwire estimate not available" : pw.error === "session_expired" ? "Propwire session expired" : "not found on Propwire");
+        if (pw.error === "session_expired") propwireOff = "session expired (run npm run session:propwire)";
+      } catch (err: any) {
+        if (err instanceof PropwireSessionError) {
+          propwireOff = err.message;
+          console.warn(`[deals:lookup] Propwire estimates off for this run: ${err.message}`);
+        }
+        notes.push(`Propwire error: ${err.message}`);
+      }
     }
   }
 

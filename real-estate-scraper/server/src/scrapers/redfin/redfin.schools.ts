@@ -32,7 +32,7 @@ export function parseRedfinSchools(html: string): RedfinSchool[] {
   try {
     const text: string = JSON.parse(html.slice(textAt + 7, i + 1));
     const payload = JSON.parse(text.replace(/^\{\}&&/, ""))?.payload ?? {};
-    const lists = [payload.servingThisHomeSchools, payload.elementarySchools, payload.middleSchools, payload.highSchools, payload.nearbySchools];
+    const lists = [payload.servingThisHomeSchools, payload.elementarySchools, payload.middleSchools, payload.highSchools, payload.nearbySchools, payload.schoolsToShowOnDP];
     const seen = new Set<string>();
     const schools: RedfinSchool[] = [];
     for (const list of lists) {

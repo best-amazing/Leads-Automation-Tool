@@ -1,5 +1,12 @@
 // src/scrapers/property-purchase-research/run-adu-research-cron.ts
 // ─────────────────────────────────────────────────────────────────────────────
+// Runs every pipeline in one process (`npm run pipelines`, or inside
+// src/server.ts when deployed):
+//   - Tool 1 and Tool 2 sheets: the ADU research run below, on boot and then
+//     whenever the previous run has finished (checked every 10 minutes).
+//   - Deals sheet: deal sourcing once a day (startDealsJob, DEALS_CRON_*).
+//   - The description worker that writes queued rows to the sheets.
+//
 // Long-lived watchdog for the ADU research scraper.
 //
 // Deploy as a background worker (e.g. Render worker service) — no HTTP port
@@ -126,6 +133,85 @@ export function startAduWatchdog(): void {
   logger.info(
     `[adu-cron] Watchdog started — schedule "${SCHEDULE}" (${TIMEZONE}), first run now.`,
   );
+  startDealsJob();
+}
+
+// ── Daily deal sourcing (task O4.1) ─────────────────────────────────────────
+// Runs `scripts/deals/run.ts` (scrape → lookup → import) once a day in a child
+// process, so it shares the Oxylabs budget file but not this process's state.
+//   DEALS_CRON_ENABLED   "true" to run it (default off)
+//   DEALS_CRON_SCHEDULE  cron expression (default 06:00 every day)
+//   DEALS_CRON_TIMEZONE  default ADU_CRON_TIMEZONE
+//   DEALS_CRON_SOURCES   sources argument (default "all")
+//   DEALS_CRON_WRITE     "true" to write the deals tab; otherwise a dry run
+//   DEALS_CRON_RUN_ON_START "true" to also run once when the process starts
+// The summary (qualified deals vs the daily target, ≤ 86% deals, Oxylabs
+// requests, expired sessions) goes to the same ntfy topic / webhook.
+
+let dealsRunning = false;
+
+/** Lines of a deals:run log worth putting in the daily summary. */
+export function dealsSummary(log: string): string {
+  const keep = log.split(/\r?\n/).filter((l) => !/^\[deals:lookup\] \d+\/\d+ /.test(l) &&
+    /New qualified deals:|qualified deal\(s\) recorded today|★|pass, \d+ fail|today: \d+ Oxylabs|candidate\(s\) →|failed:|session|refused the|token|expired/i.test(l),
+  );
+  return [...new Set(keep.map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").trim()))].slice(0, 25).join("\n");
+}
+
+function startDealsJob(): void {
+  if (process.env.DEALS_CRON_ENABLED !== "true") {
+    logger.info("[deals-cron] off (set DEALS_CRON_ENABLED=true to run deal sourcing daily)");
+    return;
+  }
+  const schedule = process.env.DEALS_CRON_SCHEDULE || "0 6 * * *";
+  const tz = process.env.DEALS_CRON_TIMEZONE || TIMEZONE;
+  const write = process.env.DEALS_CRON_WRITE === "true";
+  const sources = process.env.DEALS_CRON_SOURCES || "all";
+  const runOnStart = process.env.DEALS_CRON_RUN_ON_START === "true";
+  new CronJob(
+    schedule,
+    async () => {
+      if (dealsRunning) return;
+      dealsRunning = true;
+      const start = Date.now();
+      logger.info(`[deals-cron] starting deals:run ${sources}${write ? " --write" : " (dry run)"}`);
+      try {
+        const { spawn } = await import("child_process");
+        const path = await import("path");
+        const script = path.resolve(__dirname, "../../../../scripts/deals/run.ts");
+        const child = spawn(process.execPath, ["-r", "ts-node/register/transpile-only", script, sources, ...(write ? ["--write"] : [])], {
+          cwd: path.resolve(__dirname, "../../../.."),
+          env: process.env,
+        });
+        let log = "";
+        const onData = (d: Buffer) => {
+          const s = d.toString();
+          log += s;
+          if (log.length > 2_000_000) log = log.slice(-1_000_000);
+          s.split(/\r?\n/).filter(Boolean).forEach((l) => logger.info(`[deals] ${l}`));
+        };
+        child.stdout.on("data", onData);
+        child.stderr.on("data", onData);
+        const code: number = await new Promise((resolve) => child.on("close", (c) => resolve(c ?? 1)));
+        const mins = Math.round((Date.now() - start) / 60000);
+        const summary = dealsSummary(log);
+        logger.info(`[deals-cron] finished in ${mins} min (exit ${code})`);
+        sendAlert(`Deal sourcing ${code === 0 ? "done" : `FAILED (exit ${code})`} in ${mins} min${write ? "" : " (dry run)"}\n${summary}`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        logger.error(`[deals-cron] failed: ${msg}`);
+        sendAlert(`Deal sourcing FAILED: ${msg}`);
+      } finally {
+        dealsRunning = false;
+      }
+    },
+    null,
+    true,
+    tz,
+    undefined,
+    runOnStart,
+  );
+  logger.info(`[deals-cron] scheduled "${schedule}" (${tz})${write ? ", writes the deals tab" : ", dry run"}${runOnStart ? ", first run now" : ""}`);
 }
 
 // ── Direct execution ────────────────────────────────────────────────────────

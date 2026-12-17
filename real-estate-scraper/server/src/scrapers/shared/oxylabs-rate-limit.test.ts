@@ -168,11 +168,15 @@ async function test(name: string, fn: () => Promise<void> | void) {
       extraContext: [{ key: "cookies", value: [{ key: "s", value: "1" }] }],
     });
     const p = calls[0].payload;
-    assert.deepEqual(p.headers, { Referer: "https://a.test/" });
+    // Oxylabs ignores a top-level `headers`; they go in context with force_headers
+    assert.equal(p.headers, undefined);
     assert.equal(p.wait_for_selector, "#app");
     assert.deepEqual(p.context, [
       { key: "follow_redirects", value: true },
+      { key: "headers", value: { Referer: "https://a.test/" } },
+      { key: "force_headers", value: true },
       { key: "cookies", value: [{ key: "s", value: "1" }] },
+      { key: "force_cookies", value: true },
     ]);
   });
 

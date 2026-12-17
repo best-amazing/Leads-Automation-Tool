@@ -1,6 +1,6 @@
 # Deal Sourcing Automation: Implementation Plan
 
-This plan follows the Deal Sourcing Instructions (Dec 14, 2026 version, which replaces the 12-15-2026 draft). The task-by-task checklist is in [deal-sourcing-task-sheet.md](deal-sourcing-task-sheet.md).
+This plan follows the Deal Sourcing Instructions (Dec 14, 2026 version, which replaces the 12-15-2026 draft). The task-by-task checklist is in [task-sheet.md](task-sheet.md).
 
 **Scraping goes through Oxylabs (D7).**
 - Every deal source except Facebook and WhatsApp is scraped by server scripts that send their requests through Oxylabs.

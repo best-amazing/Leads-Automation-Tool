@@ -140,6 +140,7 @@ docker-compose.yaml
 
 investor-session.json
 investorlift-session.json
+propwire-session.json
 
 
 # Service account keys

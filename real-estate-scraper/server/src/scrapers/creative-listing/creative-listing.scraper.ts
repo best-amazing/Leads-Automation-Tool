@@ -73,7 +73,7 @@ const SORT = "age-desc";
 
 // ── Cognito Auth ──────────────────────────────────────────────────────────────
 
-const clTokens = {
+export const clTokens = {
   authToken: process.env.CL_AUTH_TOKEN ?? "",
   accessToken: process.env.CL_ACCESS_TOKEN ?? "",
 };
@@ -97,7 +97,7 @@ interface ApiUrlOptions {
   status?: string;
 }
 
-function buildApiUrl({
+export function buildApiUrl({
   state,
   page = 1,
   status = "active",
@@ -113,7 +113,7 @@ function buildApiUrl({
 
 // ── Cognito token auto-refresh ────────────────────────────────────────────────
 
-async function refreshCognitoTokens(): Promise<boolean> {
+export async function refreshCognitoTokens(): Promise<boolean> {
   if (!CL_REFRESH_TOKEN) {
     logger.warn("[cl] Cannot refresh — CL_REFRESH_TOKEN not set in .env");
     return false;
@@ -138,7 +138,7 @@ async function refreshCognitoTokens(): Promise<boolean> {
         path: "/",
         method: "POST",
         family: 4,
-        agent: clProxyAgent,
+        // Cognito needs no proxy (and a lapsed CL_PROXY_URL answers "Not authenticated")
         headers: {
           "Content-Type": "application/x-amz-json-1.1",
           "X-Amz-Target": "AWSCognitoIdentityProviderService.InitiateAuth",
@@ -253,7 +253,7 @@ type ApiFetchResult =
   | { ok: false; reason: "geo_blocked" | "auth_error" | "rate_limited" | "error" };
 
 // Minimal shape — we only type what we actually use. The full JSON is richer.
-interface CLDeal {
+export interface CLDeal {
   id: string;
   streetAddress: string;
   city: string;

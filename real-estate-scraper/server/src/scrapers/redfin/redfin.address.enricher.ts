@@ -238,7 +238,10 @@ async function oxylabsFetch(targetUrl: string): Promise<string | null> {
     retryOn403:       false,
     maxRetries:       1,
     requestTimeoutMs: REQUEST_TIMEOUT_MS,
-    ...(isAutocomplete ? { targetHeaders: xhrHeaders } : {}),
+    // xhrHeaders are deliberately not sent: Oxylabs dropped them until the
+    // client started forcing headers (2026-12-17), and with them forced the
+    // autocomplete answers 613. Oxylabs' own browser headers work.
+    ...(isAutocomplete && process.env.REDFIN_SEND_XHR_HEADERS === "true" ? { targetHeaders: xhrHeaders } : {}),
   });
   if (result.reason === "auth") throw new Error("OXYLABS_AUTH_FAILED");
   if (result.reason === "no-credentials") {

@@ -80,6 +80,8 @@ export interface OxylabsFetchOptions {
   extraContext?: Array<{ key: string; value: unknown }>;
   /** Extra top-level payload fields, e.g. wait_for_selector. */
   extraPayload?: Record<string, unknown>;
+  /** Cache under this key instead of the URL (needed for POSTs, where the body differs per call). */
+  cacheKey?: string;
   /** Try a plain fetch first and fall back to Oxylabs. */
   directFirst?: boolean;
   /** Extra headers for the direct fetch. */
@@ -226,7 +228,7 @@ function addDailyCount() {
 function cachePath(url: string, opts: OxylabsFetchOptions): string {
   const key = crypto
     .createHash("sha1")
-    .update(`${url}|render=${opts.render !== false}`)
+    .update(`${opts.cacheKey ?? url}|render=${opts.render !== false}`)
     .digest("hex");
   return path.join(cacheDir(), "pages", `${key}.json`);
 }
@@ -418,12 +420,20 @@ async function attemptOxylabs(
     user_agent_type: opts.userAgentType ?? "desktop",
     ...(render ? { render: "html" } : {}),
     ...(sessionId ? { session_id: sessionId } : {}),
-    ...(opts.targetHeaders ? { headers: opts.targetHeaders } : {}),
     ...(opts.extraPayload ?? {}),
   };
+  // Oxylabs only sends custom headers given as a "headers" context entry with
+  // "force_headers"; a top-level `headers` field is silently ignored
+  // (checked against httpbin.org/headers 2026-12-17).
+  const extra = opts.extraContext ?? [];
+  const hasKey = (k: string) => extra.some((c) => c.key === k);
   const context = [
     ...(render && opts.followRedirects ? [{ key: "follow_redirects", value: true }] : []),
-    ...(opts.extraContext ?? []),
+    ...(opts.targetHeaders && !hasKey("headers") ? [{ key: "headers", value: opts.targetHeaders }] : []),
+    ...(opts.targetHeaders && !hasKey("force_headers") ? [{ key: "force_headers", value: true }] : []),
+    ...extra,
+    // Oxylabs silently drops context cookies unless force_cookies is set.
+    ...(hasKey("cookies") && !hasKey("force_cookies") ? [{ key: "force_cookies", value: true }] : []),
   ];
   if (context.length) payload.context = context;
 

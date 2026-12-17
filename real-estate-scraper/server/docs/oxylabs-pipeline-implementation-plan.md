@@ -1,6 +1,6 @@
 # One Oxylabs pipeline: Tool 1, $200k Tool 2 and Automated Deal Sourcing
 
-Task sheet: [oxylabs-pipeline-task-sheet.md](oxylabs-pipeline-task-sheet.md). The deal rules, columns, importer and ranking are covered in [deal-sourcing-implementation-plan.md](deal-sourcing-implementation-plan.md); this plan doesn't repeat them.
+Task sheet: [task-sheet.md](task-sheet.md). The deal rules, columns, importer and ranking are covered in [deal-sourcing-implementation-plan.md](deal-sourcing-implementation-plan.md); this plan doesn't repeat them.
 
 ## Goal
 

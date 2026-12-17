@@ -26,12 +26,15 @@ import { offermarket } from "./sources/offermarket";
 import { craigslist } from "./sources/craigslist";
 import { investorlift } from "./sources/investorlift";
 import { biggerpockets } from "./sources/biggerpockets";
+import { dealdepot } from "./sources/dealdepot";
+import { bpClassifieds } from "./sources/bp-classifieds";
+import { creativelisting } from "./sources/creativelisting";
 import { logOxylabsUsage } from "../../src/scrapers/shared/oxylabs";
 import { todayEastern } from "./deal-sheet";
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { sheetKeys } = require("../sheets/console-sheet-keys");
 
-export const SOURCES: DealSource[] = [offermarket, craigslist, investorlift, biggerpockets];
+export const SOURCES: DealSource[] = [offermarket, craigslist, investorlift, biggerpockets, bpClassifieds, dealdepot, creativelisting];
 
 export function dealsDataDir(): string {
   const dir = path.resolve(__dirname, "../../data/deals");

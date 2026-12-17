@@ -87,7 +87,7 @@ export function unitsOf(text: string): number {
   if (n >= 2) return n;
   if (/\b(fourplex|four-plex|quadplex|quad-plex|quadruplex)\b/.test(t)) return 4;
   if (/\b(triplex|tri-plex)\b/.test(t)) return 3;
-  if (/\b(duplex|double|up\s*\/\s*down|side[- ]by[- ]side|two[- ]flat|2[- ]flat)\b/.test(t)) return 2;
+  if (/\b(duplex|up\s*\/\s*down|two[- ]flat|2[- ]flat)\b|\bdouble\b(?![- ]?(?:sinks?|vanit|garage|doors?|ovens?|lots?|car|pane|wide|bowl|closets?|hung|beds?|shower|decker))|\bside[- ]by[- ]side\b(?![- ]?(?:fridge|refrigerator|washer|dryer|laundry))/.test(t)) return 2;
   if (/\b(multi[- ]?family|multi[- ]?unit)\b/.test(t)) return 2;
   return 0;
 }
@@ -106,3 +106,23 @@ export function splitAddress(a: unknown) {
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** A polite pause between requests to the same site. */
 export const pause = (minMs: number, maxMs: number) => sleep(minMs + Math.random() * (maxMs - minMs));
+
+const STREET = String.raw`(?:st|street|ave|avenue|rd|road|dr|drive|blvd|boulevard|ln|lane|ct|court|pl|place|way|pkwy|parkway|cir|circle|ter|terrace|trl|trail|hwy|highway|pike)`;
+const STREET_ADDRESS_RE = new RegExp(
+  String.raw`\b(\d{1,6}(?:-\d{1,6})?\s+(?:[NSEW]\.?\s+)?(?:[A-Za-z0-9'.]+\s+){0,3}?${STREET})\b\.?`, "gi");
+
+/** Street addresses written in free text ("1620-1622 Smith Rd"); ranges first. */
+export function streetAddresses(text: string): string[] {
+  const found = [...text.matchAll(STREET_ADDRESS_RE)]
+    .map((m) => m[1].replace(/\s+/g, " ").trim())
+    .filter((a) => !/^\d+\s+(?:sq|square|ft|acre|units?|beds?|baths?|bedroom|bathroom|doors?|plex)\b/i.test(a));
+  return [...found.filter((a) => /^\d+-\d+/.test(a)), ...found.filter((a) => !/^\d+-\d+/.test(a))];
+}
+
+/** A price written like "$185,000", "$185k" or "$1.2M" (first one in the text). */
+export function priceIn(text: string): number | undefined {
+  const m = text.match(/\$\s?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*([kKmM])?\b/);
+  if (!m) return undefined;
+  const n = Number(m[1].replace(/,/g, "")) * (m[2] ? (/k/i.test(m[2]) ? 1_000 : 1_000_000) : 1);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined;
+}

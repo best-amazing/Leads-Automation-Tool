@@ -74,7 +74,7 @@ function postUnits(text: string): number {
   if (n >= 2) return n;
   if (/\b(fourplex|four-plex|quadplex|quad-plex|quadruplex)\b/.test(t)) return 4;
   if (/\b(triplex|tri-plex)\b/.test(t)) return 3;
-  if (/\b(duplex|double|up\s*\/\s*down|side[- ]by[- ]side|two[- ]flat|2[- ]flat)\b/.test(t)) return 2;
+  if (/\b(duplex|up\s*\/\s*down|two[- ]flat|2[- ]flat)\b|\bdouble\b(?![- ]?(?:sinks?|vanit|garage|doors?|ovens?|lots?|car|pane|wide|bowl|closets?|hung|beds?|shower|decker))|\bside[- ]by[- ]side\b(?![- ]?(?:fridge|refrigerator|washer|dryer|laundry))/.test(t)) return 2;
   if (/\b(multi[- ]?family|multi[- ]?unit|apartment building)\b/.test(t)) return 2;
   return 0;
 }

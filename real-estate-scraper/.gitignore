@@ -15,6 +15,7 @@ build/
 # Session and authentication files
 investor-session.json
 investorlift-session.json
+propwire-session.json
 
 # Scraper output & debug logs
 logs/
