@@ -198,8 +198,8 @@ export interface CreativeCheckOptions {
    */
   requireKnown?: boolean;
   /**
-   * A high school rating must be known (and 3+). Defaults to requireKnown;
-   * the router passes false before it has looked the rating up.
+   * A high school rating must be known (and 3+). Off by default: a lead whose
+   * rating can't be found is still added (a known rating under 3 always fails).
    */
   requireSchool?: boolean;
 }
@@ -210,7 +210,7 @@ const DOORS_3PLUS_RE = /\b(?:[3-9]|\d{2,}|three|four|five|six|seven|eight|nine|t
 /** First reason a lead fails List #5's property rules, or null. */
 export function creativeCriteriaFailure(
   l: AduResearchListing,
-  { requireKnown = true, requireSchool = requireKnown }: CreativeCheckOptions = {},
+  { requireKnown = true, requireSchool = false }: CreativeCheckOptions = {},
 ): string | null {
   if (known(l.units) && l.units > 2) return `${l.units} units`;
   const typeLabel = String(l.homeType ?? (l as any).propertyType ?? "");
