@@ -190,7 +190,13 @@ const good = {
 };
 const strictCases: Array<[string, Record<string, unknown>, boolean]> = [
   ["meets every criterion", good, true],
-  ["all values unknown (written for review)", { description: "In-law suite" }, true],
+  // Beds and baths must be known (12/18: Craigslist items with no details qualified)
+  ["all values unknown", { description: "In-law suite" }, false],
+  ["Craigslist walker, $175", { title: "Walker", price: 175 }, false],
+  ["Craigslist car mats, $90", { title: "Toyota RAV4 All Weather Mats", price: 90 }, false],
+  ["Craigslist carboy, no price", { title: "5 gallon carboy" }, false],
+  ["beds and baths only in the text", { title: "4 bed 2 bath ranch", description: "Big lot, guest house", price: 150_000 }, true],
+  ["price under $10k", { ...good, price: 9_500 }, false],
   ["price over $200k", { ...good, price: 205_000 }, false],
   ["3 beds", { ...good, bedrooms: 3 }, false],
   ["1.5 baths", { ...good, bathrooms: 1.5 }, false],

@@ -324,6 +324,24 @@ export interface CraigslistDetail {
   // Project doc §3.2 — owner contact fields
   ownerName?: string;
   ownerPhone?: string;
+  /**
+   * Craigslist category code from the page's breadcrumbs ("reb", "reo",
+   * "sso", "wan" …), most specific last. Undefined when the page has none.
+   */
+  category?: string;
+}
+
+/** Real estate for sale: by owner (reo), by broker (reb) or either (rea). */
+export const CRAIGSLIST_REAL_ESTATE_CATEGORIES = new Set(["rea", "reo", "reb"]);
+
+/** The post's category code, from its breadcrumb links (?cat=xxx). */
+export function craigslistCategory(html: string): string | undefined {
+  const $ = cheerio.load(html);
+  const crumbs = $(".breadcrumbs a[href*='cat='], ul.breadcrumbs a[href*='cat=']")
+    .map((_, a) => $(a).attr("href")?.match(/[?&]cat=([a-z]+)/)?.[1])
+    .get()
+    .filter(Boolean) as string[];
+  return crumbs[crumbs.length - 1];
 }
 
 /**
@@ -424,5 +442,6 @@ export function parseCraigslistDetailPage(html: string): CraigslistDetail {
     propertyType,
     ownerName,
     ownerPhone,
+    category: craigslistCategory(html),
   };
 }

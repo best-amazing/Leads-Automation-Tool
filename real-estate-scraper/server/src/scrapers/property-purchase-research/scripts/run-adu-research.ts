@@ -17,6 +17,7 @@ import { RealtorAduScraper } from "../sources/realtor-adu.scraper";
 import { CreativeListingAduScraper } from "../sources/creative-listing-adu.scraper";
 import { OffmarketAduScraper } from "../sources/offmarket-adu.scraper";
 import { PropwireAduScraper } from "../sources/propwire-adu.scraper";
+import { ZillowCreativeScraper } from "../sources/zillow-creative.scraper";
 import {
   ColdwellBankerAduScraper,
   CB_BACKFILL_BATCH_SIZE,
@@ -57,6 +58,7 @@ async function handleMatch(listing: AduResearchListing) {
         queueAduSheetWrite(l);
       },
       strict: (l) => queueAduSheetWrite(l, "strict"),
+      creative: (l) => queueAduSheetWrite(l, "creative"),
     }, "[runner]")
   ) capturedCount++;
 }
@@ -107,6 +109,9 @@ export async function runAduResearch(): Promise<void> {
   });
 
   const propwire = new PropwireAduScraper({ maxListings });
+
+  // List #5: Zillow's keyword search for creative financing (off until its tab is set)
+  const zillowCreative = new ZillowCreativeScraper({ maxListings });
 
   const coldwell = new ColdwellBankerAduScraper({
     maxListings,
@@ -173,6 +178,7 @@ export async function runAduResearch(): Promise<void> {
     const propwireResults = await runContinuous(propwire);
     // const realtorResults = await runContinuous(realtor);
     // const offmarketResults = await runContinuous(offmarket);
+    const zillowCreativeResults = await runContinuous(zillowCreative);
     const zillowResults = await runContinuous(zillow);
     if (global.gc) global.gc();
     await flushAduSheetWrites();
@@ -185,6 +191,7 @@ export async function runAduResearch(): Promise<void> {
       ...propwireResults,
       // ...realtorResults,
       // ...offmarketResults,
+      ...zillowCreativeResults,
       ...zillowResults,
       ...coldwellResults,
     ];

@@ -38,6 +38,8 @@ import {
   AduResearchListing,
   parseAduApiResponse,
 } from "../core/adu-research.parser";
+import { bedsBathsFromText, couldBeCreative } from "../core/creative-financing";
+import { isSheetTargetConfigured } from "../../../utils/google-sheets";
 
 // â”€â”€ Constants (reuse from InvestorLift) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -303,7 +305,16 @@ export function passesKeywordFilter(listing: AduResearchListing): boolean {
 export function passesKeywordOrStrictFilter(
   listing: AduResearchListing,
 ): boolean {
-  return passesKeywordFilter(listing) || strictCriteriaFailure(listing) === null;
+  return (
+    passesKeywordFilter(listing) ||
+    strictCriteriaFailure(listing) === null ||
+    (creativeSheetOn() && couldBeCreative(listing))
+  );
+}
+
+/** List #5 is written only once its tab is configured (utils/google-sheets.ts). */
+function creativeSheetOn(): boolean {
+  return isSheetTargetConfigured("creative");
 }
 
 // ── New construction exclusion ──────────────────────────────────────────────
@@ -393,6 +404,7 @@ export function schoolRatingFailure(
 // value that IS known must meet the bar.
 export const STRICT_CRITERIA = {
   maxPrice: 200_000,
+  minPrice: 10_000,
   minBeds: 4,
   minBaths: 2,
   minSqft: 1_500,
@@ -426,11 +438,21 @@ export function strictCriteriaFailure(
     typeof v === "number" && Number.isFinite(v) && v >= 0;
 
   if (known(listing.price) && listing.price > c.maxPrice)
-    return `price > $${c.maxPrice.toLocaleString()} (${listing.price})`;
-  if (known(listing.bedrooms) && listing.bedrooms < c.minBeds)
-    return `beds < ${c.minBeds} (${listing.bedrooms})`;
-  if (known(listing.bathrooms) && listing.bathrooms < c.minBaths)
-    return `baths < ${c.minBaths} (${listing.bathrooms})`;
+    return `price > ${c.maxPrice.toLocaleString()} (${listing.price})`;
+  // Nothing under $10k is a house (Craigslist items, deposits, monthly rents)
+  if (known(listing.price) && listing.price > 0 && listing.price < c.minPrice)
+    return `price < ${c.minPrice.toLocaleString()} (${listing.price})`;
+  // Beds and baths must be known: an unknown count passed before, so any post
+  // with a low price and no details (a car mat, a bed frame) qualified.
+  // A count stated only in the text ("4 bed 2 bath") is used when the source
+  // has none.
+  const fromText = () => bedsBathsFromText(`${listing.title ?? ""} ${listing.description ?? ""}`);
+  const beds = known(listing.bedrooms) && listing.bedrooms > 0 ? listing.bedrooms : fromText().beds;
+  const baths = known(listing.bathrooms) && listing.bathrooms > 0 ? listing.bathrooms : fromText().baths;
+  if (beds === undefined) return "beds unknown";
+  if (beds < c.minBeds) return `beds < ${c.minBeds} (${beds})`;
+  if (baths === undefined) return "baths unknown";
+  if (baths < c.minBaths) return `baths < ${c.minBaths} (${baths})`;
   if (known(listing.squareFeet) && listing.squareFeet < c.minSqft)
     return `sqft < ${c.minSqft} (${listing.squareFeet})`;
   if (known(listing.lotSqft) && listing.lotSqft < c.minLotSqft)
@@ -462,6 +484,18 @@ export function strictCriteriaFailure(
  */
 
 export function passesPropertyCriteria(listing: AduResearchListing): boolean {
+  if (toolsPropertyCriteria(listing)) return true;
+  // Fails Tool 1/Tool 2 (e.g. built before 1950, price) but could still be a
+  // List #5 lead, which has its own rules: let it through, marked so the
+  // router sends it to List #5 only.
+  if (creativeSheetOn() && couldBeCreative(listing)) {
+    (listing as any).creativeOnly = true;
+    return true;
+  }
+  return false;
+}
+
+function toolsPropertyCriteria(listing: AduResearchListing): boolean {
   let passed = true;
   let failReason = "";
 

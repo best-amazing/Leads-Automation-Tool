@@ -46,6 +46,7 @@ async function handleMatch(listing: AduResearchListing) {
         await writeAduResearchToSheets([l]);
       },
       strict: (l) => writeAduResearchToSheets([l], "strict"),
+      creative: (l) => writeAduResearchToSheets([l], "creative"),
     }, "[runner]")
   ) capturedCount++;
 }

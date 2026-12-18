@@ -7,6 +7,17 @@ import {
 import * as os from "os";
 import { logger } from "./logger";
 import { AduResearchListing } from "../scrapers/property-purchase-research/core/adu-research.parser";
+import {
+  creativeBaths,
+  creativeBeds,
+  creativeHaystack,
+  creativeMarketStatus,
+  creativeMatches,
+  creativePropertyType,
+  creativeSourceName,
+  creativeTerms,
+  CreativeMatch,
+} from "../scrapers/property-purchase-research/core/creative-financing";
 
 import * as path from "path";
 
@@ -150,6 +161,81 @@ export function buildAduSheetRow(l: AduResearchListing): any[] {
   ];
 }
 
+// ── List #5: On & Off Market Creative Leads ────────────────────────────────
+// Columns follow "What to Record for Every Lead" in the List #5 instructions.
+export const CREATIVE_SHEET_HEADERS = [
+  "Date Found",
+  "Market Status",
+  "Source",
+  "Address",
+  "City",
+  "State",
+  "Zip",
+  "Property Type",
+  "Units",
+  "Beds",
+  "Baths",
+  "Year Built",
+  "High School Rating",
+  "Asking Price",
+  "Terms Details",
+  "Matched Keyword(s)",
+  "Quote / Snippet",
+  "Contact Name",
+  "Phone Number",
+  "Email address",
+  "Link",
+];
+const CREATIVE_LINK_INDEX = CREATIVE_SHEET_HEADERS.indexOf("Link");
+
+function addressParts(l: AduResearchListing): { street: string; city: string; state: string } {
+  const full = displayAddress(l);
+  const parts = full.split(",").map((s) => s.trim()).filter(Boolean);
+  const state = String(l.state ?? parts.find((p) => /^[A-Z]{2}(\s+\d{5})?$/.test(p))?.slice(0, 2) ?? "");
+  const city = String(l.city ?? (parts.length >= 3 ? parts[parts.length - (/^\d{5}/.test(parts[parts.length - 1]) ? 3 : 2)] : ""));
+  return { street: parts[0] ?? full, city, state };
+}
+
+export function buildCreativeSheetRow(l: AduResearchListing): any[] {
+  const matches: CreativeMatch[] = (l as any).creativeKeywords ?? creativeMatches(l);
+  const text = creativeHaystack(l);
+  const phone = l.ownerPhone || text.match(/\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}\b/)?.[0] || "";
+  const email = l.ownerEmail || text.match(/[\w.+-]+@[\w-]+\.[\w.]+/)?.[0] || "";
+  const { street, city, state } = addressParts(l);
+  const units = creativePropertyType(l).startsWith("Duplex") ? 2 : 1;
+  return [
+    new Date().toLocaleDateString(),
+    creativeMarketStatus(l),
+    creativeSourceName(l),
+    street,
+    city,
+    state,
+    l.zip || "",
+    creativePropertyType(l),
+    units,
+    creativeBeds(l) ?? "",
+    creativeBaths(l) ?? "",
+    l.yearBuilt || "",
+    l.schoolRating || "",
+    l.price ? `$${l.price.toLocaleString()}` : "",
+    creativeTerms(l),
+    matches.map((m) => m.keyword).join(", "),
+    matches.map((m) => m.snippet).join(" | ").slice(0, 1000),
+    l.ownerName || "",
+    phone,
+    email,
+    l.url || "",
+  ];
+}
+
+/** Column layout of a target: Tool 1/Tool 2 share one, List #5 has its own. */
+function rowFormat(target: SheetTarget): { headers: string[]; build: (l: AduResearchListing) => any[]; linkIndex: number; lastCol: string } {
+  if (target === "creative") {
+    return { headers: CREATIVE_SHEET_HEADERS, build: buildCreativeSheetRow, linkIndex: CREATIVE_LINK_INDEX, lastCol: "U" };
+  }
+  return { headers: ADU_SHEET_HEADERS, build: buildAduSheetRow, linkIndex: 21, lastCol: "W" };
+}
+
 function buildAduDupKey(listing: AduResearchListing): string | null {
   if (listing.url) return `url:${listing.url}`;
   const address = String(listing.address ?? "").trim();
@@ -177,7 +263,7 @@ function buildAduDupKey(listing: AduResearchListing): string | null {
 // the writer silently create a new tab with the old name and write there.
 // Overrides: SPREADSHEET_ID[_STRICT], ADU_{MAIN,STRICT}_SHEET_GID,
 // ADU_{MAIN,STRICT}_SHEET_TAB.
-export type SheetTarget = "main" | "strict";
+export type SheetTarget = "main" | "strict" | "creative";
 
 function targetConfig(target: SheetTarget): {
   spreadsheetId: string | undefined;
@@ -188,6 +274,17 @@ function targetConfig(target: SheetTarget): {
     const v = Number(process.env[envVar] ?? fallback);
     return Number.isInteger(v) ? v : undefined;
   };
+  if (target === "creative") {
+    // List #5. Off until its tab is named (ADU_CREATIVE_SHEET_TAB) or its tab
+    // ID is given (ADU_CREATIVE_SHEET_GID); SPREADSHEET_ID_CREATIVE when it is
+    // in another workbook.
+    const named = !!(process.env.ADU_CREATIVE_SHEET_TAB || process.env.ADU_CREATIVE_SHEET_GID);
+    return {
+      spreadsheetId: named ? process.env.SPREADSHEET_ID_CREATIVE || process.env.SPREADSHEET_ID : undefined,
+      sheetGid: process.env.ADU_CREATIVE_SHEET_GID ? gid("ADU_CREATIVE_SHEET_GID", -1) : undefined,
+      sheetName: process.env.ADU_CREATIVE_SHEET_TAB || "On & Off Market Creative Leads",
+    };
+  }
   if (target === "strict") {
     return {
       spreadsheetId: process.env.SPREADSHEET_ID_STRICT || process.env.SPREADSHEET_ID,
@@ -322,7 +419,7 @@ export function writeAduResearchToSheets(
 // manual import) could overwrite each other's rows. A Postgres advisory lock
 // per spreadsheet makes them take turns. If the DB can't be reached the write
 // goes ahead without it, as before.
-const SHEET_LOCK_IDS: Record<SheetTarget, number> = { main: 740_101, strict: 740_102 };
+const SHEET_LOCK_IDS: Record<SheetTarget, number> = { main: 740_101, strict: 740_102, creative: 740_103 };
 
 async function withSheetWriteLock(
   target: SheetTarget,
@@ -413,11 +510,64 @@ function hookSheetsFlushOnExit(): void {
   }
 }
 
+// ── Daily cap (Tool 1, Tool 2 and List #5, each on its own) ────────────────
+// ADU_DAILY_CAP rows a day per tab (default 30; 0 = no cap). Leads past the
+// cap are kept in data/adu-holdover-<target>.json and written first the next
+// day, so none are lost.
+function dailyCap(): number {
+  const v = Number(process.env.ADU_DAILY_CAP ?? 30);
+  return Number.isFinite(v) ? v : 30;
+}
+
+/** Data rows dated today in column A (header rows say "Date Found"). */
+function countToday(colA: unknown[][]): number {
+  const today = new Date().toLocaleDateString();
+  return colA.filter((r) => r?.[0] === today).length;
+}
+
+const HOLDOVER_MAX = 500;
+function holdoverPath(target: SheetTarget): string {
+  return path.resolve(process.cwd(), "data", `adu-holdover-${target}.json`);
+}
+
+function loadHoldover(target: SheetTarget): AduResearchListing[] {
+  try {
+    const list = JSON.parse(fs.readFileSync(holdoverPath(target), "utf8"));
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveHoldover(target: SheetTarget, listings: AduResearchListing[]): void {
+  try {
+    const file = holdoverPath(target);
+    if (!listings.length) {
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+      return;
+    }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(listings.slice(0, HOLDOVER_MAX)));
+  } catch (err) {
+    logger.warn(`[sheets:${target}] Could not save held-back leads: ${err}`);
+  }
+}
+
+/** Has this tab reached today's cap? null when it can't be read. */
+export async function isDailyCapReached(target: SheetTarget): Promise<boolean | null> {
+  const cap = dailyCap();
+  if (cap <= 0) return false;
+  const n = await countAduRowsForDate(target, new Date());
+  return n == null ? null : n >= cap;
+}
+
 async function writeAduResearchToSheetsNow(
-  listings: AduResearchListing[],
+  newListings: AduResearchListing[],
   target: SheetTarget,
 ) {
-  if (listings.length === 0) return;
+  if (newListings.length === 0) return;
+  // Leads held back by yesterday's cap go first
+  const listings = [...loadHoldover(target), ...newListings];
 
   const { spreadsheetId } = targetConfig(target);
   let sheetName = targetConfig(target).sheetName;
@@ -490,9 +640,10 @@ async function writeAduResearchToSheetsNow(
       }
       st.sheetId = sheetId;
 
-      const headers = ADU_SHEET_HEADERS;
+      const format = rowFormat(target);
+      const headers = format.headers;
 
-      const rows = listings.map(buildAduSheetRow);
+      const rows = listings.map(format.build);
 
       // Load the current state of the sheet once per process so we always know
       // the exact last row (no table-detection guessing).
@@ -505,7 +656,7 @@ async function writeAduResearchToSheetsNow(
         try {
           const getRes = await sheets.spreadsheets.values.get({
             spreadsheetId,
-            range: tabRange(sheetName, "A:W"),
+            range: tabRange(sheetName, `A:${format.lastCol}`),
           });
 
           const existingRows = getRes.data.values || [];
@@ -514,7 +665,7 @@ async function writeAduResearchToSheetsNow(
           if (st.lastRow > 0) {
             const headerRow = existingRows[0];
             let linkIndex = headerRow.indexOf("Link");
-            if (linkIndex === -1) linkIndex = 21; // fallback to index 21 (V)
+            if (linkIndex === -1) linkIndex = format.linkIndex;
 
             for (let i = 1; i < existingRows.length; i++) {
               const row = existingRows[i];
@@ -546,9 +697,9 @@ async function writeAduResearchToSheetsNow(
         listing: listings[rowIndex],
       }));
 
-      const newRows = rowsWithListings
+      const keptRows = rowsWithListings
         .filter(({ row, listing }) => {
-          const link = row[21]; // Link is now at index 21
+          const link = row[format.linkIndex];
           if (link && st.existingLinks?.has(link)) {
             return false;
           }
@@ -570,12 +721,26 @@ async function writeAduResearchToSheetsNow(
           }
 
           return true;
-        })
-        .map(({ row }) => row);
+        });
+
+      // Daily cap: rows dated today already on the tab count against it; the
+      // rest wait in the holdover file and go first on the next day.
+      const cap = dailyCap();
+      const remaining = cap > 0 ? Math.max(0, cap - countToday(colA)) : Infinity;
+      const overflow = keptRows.slice(remaining).map(({ listing }) => listing).filter(Boolean);
+      saveHoldover(target, overflow);
+      if (overflow.length) {
+        logger.info(
+          `[sheets:${target}] Daily cap of ${cap} reached — holding ${overflow.length} lead(s) for tomorrow`,
+        );
+      }
+      const newRows = keptRows.slice(0, remaining).map(({ row }) => row);
 
       if (newRows.length === 0) {
         logger.info(
-          `[sheets:${target}] All ${listings.length} listings already exist in Google Sheets. Skipping append.`,
+          overflow.length
+            ? `[sheets:${target}] Nothing written: today's cap is full.`
+            : `[sheets:${target}] All ${listings.length} listings already exist in Google Sheets. Skipping append.`,
         );
         break; // break instead of return
       }
@@ -634,7 +799,7 @@ async function writeAduResearchToSheetsNow(
       st.lastRow += newRows.length;
       if (st.existingLinks) {
         for (const row of newRows) {
-          const link = row[21];
+          const link = row[format.linkIndex];
           if (link) {
             st.existingLinks.add(String(link));
             st.existingLinks.add(`url:${String(link)}`);

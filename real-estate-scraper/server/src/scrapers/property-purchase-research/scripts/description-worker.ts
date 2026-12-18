@@ -10,7 +10,7 @@ import {
   extractNextData,
 } from '../../zillow/zillow.scraper';
 import { findAduKeyword } from '../core/adu-keywords';
-import { parseCraigslistDetailPage } from '../../craigslist/craigslist.parser';
+import { CRAIGSLIST_REAL_ESTATE_CATEGORIES, parseCraigslistDetailPage } from '../../craigslist/craigslist.parser';
 import { ColdwellBankerAduScraper } from '../sources/coldwellbanker-adu.scraper';
 import { extractLid } from '../../coldwellbanker/coldwellbanker.scraper';
 import { unmarkSeenIds } from '../../../utils/backfill-store';
@@ -60,6 +60,7 @@ async function handleMatch(listing: AduResearchListing) {
       queueAduSheetWrite(l);
     },
     strict: (l) => queueAduSheetWrite(l, 'strict'),
+    creative: (l) => queueAduSheetWrite(l, 'creative'),
   }, '[worker]');
 }
 
@@ -183,6 +184,14 @@ async function processCraigslist(job: Job) {
     // Let BullMQ retry the fetch; only on the final attempt fall through and
     // match on the search-page title alone.
     if (job.attemptsMade + 1 < (job.opts.attempts ?? 1)) throw err;
+  }
+
+  // Only real estate for sale: a post from any other section (items for sale,
+  // "wanted", services) is never a lead, whatever its price.
+  const category = (detail as any).category as string | undefined;
+  if (category && !CRAIGSLIST_REAL_ESTATE_CATEGORIES.has(category)) {
+    logger.info(`[${sourceName}-worker] Skipping non-real-estate post (category "${category}"): ${preFilter.title ?? url}`);
+    return;
   }
 
   const enriched: AduResearchListing = {

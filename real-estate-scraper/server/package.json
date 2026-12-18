@@ -75,7 +75,8 @@
     "deals:lookup": "ts-node --transpile-only scripts/deals/lookup.ts",
     "deals:run": "ts-node --transpile-only scripts/deals/run.ts",
     "deals:paste": "ts-node --transpile-only scripts/deals/paste.ts",
-    "test:deals-paste": "ts-node --transpile-only scripts/deals/paste.test.ts"
+    "test:deals-paste": "ts-node --transpile-only scripts/deals/paste.test.ts",
+    "test:creative": "ts-node --transpile-only src/scrapers/property-purchase-research/tests/creative-financing.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^5.13.0",

@@ -40,10 +40,9 @@ export class AduDedupeTracker {
    */
   async track(
     listing: AduResearchListing,
-    scope: "main" | "strict" = "main",
+    scope: "main" | "strict" | "creative" = "main",
   ): Promise<boolean> {
-    const key =
-      scope === "strict" ? `strict|${dedupKey(listing)}` : dedupKey(listing);
+    const key = scope === "main" ? dedupKey(listing) : `${scope}|${dedupKey(listing)}`;
     const seen = await this.ensureLoaded();
     if (seen.has(key)) return false;
     seen.add(key);

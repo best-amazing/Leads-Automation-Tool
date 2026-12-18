@@ -86,6 +86,20 @@ export function startAduWatchdog(): void {
         return;
       }
 
+      // Daily cap (ADU_DAILY_CAP, default 30 rows per tab): once every tab
+      // this run writes is full for today, don't spend requests on a run.
+      try {
+        const { isDailyCapReached, isSheetTargetConfigured } = await import("../../../utils/google-sheets");
+        const targets = (["main", "strict", "creative"] as const).filter((t) => isSheetTargetConfigured(t));
+        const full = await Promise.all(targets.map((t) => isDailyCapReached(t)));
+        if (targets.length && full.every((f) => f === true)) {
+          logger.info(`[adu-cron] Daily cap reached on ${targets.join(", ")} — no run until tomorrow.`);
+          return;
+        }
+      } catch (err) {
+        logger.warn(`[adu-cron] Could not check the daily cap: ${err instanceof Error ? err.message : err}`);
+      }
+
       running = true;
       aduRunState.running = true;
       aduRunState.startedAt = Date.now();
