@@ -55,7 +55,9 @@ export function parseRedfinSchools(html: string): RedfinSchool[] {
   }
 }
 
-const isHighSchool = (s: RedfinSchool) => /\bhigh\b/i.test(s.name) || /(^|[-,\s])12\b/.test(s.grades);
+// "Franklin Junior High School" (grades 7-8) is not a high school
+const isHighSchool = (s: RedfinSchool) =>
+  /(^|[-,\s])12\b/.test(s.grades) || (/\bhigh\b/i.test(s.name) && !/\b(?:junior|jr\.?)\s+high\b/i.test(s.name));
 
 /**
  * The high school's rating: the one serving the home if Redfin says so, else

@@ -8,7 +8,7 @@ import {
   passesPropertyCriteria,
 } from "../filters/adu-research.scraper";
 import { logger } from "../../../utils/logger";
-import { findAduKeyword } from "../core/adu-keywords";
+import { findAduKeyword, zipMatch } from "../core/adu-keywords";
 import { descriptionQueue } from "../../../utils/queue";
 
 export class CrexiAduScraper extends CrexiScraper {
@@ -32,7 +32,7 @@ export class CrexiAduScraper extends CrexiScraper {
 
       let zip: string | undefined;
       if (listing.address) {
-        const match = listing.address.match(/\b\d{5}(-\d{4})?\b/);
+        const match = zipMatch(listing.address);
         if (match) zip = match[0];
       }
 

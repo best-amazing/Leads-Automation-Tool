@@ -64,14 +64,27 @@ const DOWN_PAYMENT_CONTEXT_RE =
 // A match right after "no", "not", "without" … ("no owner financing", "not
 // offering a lease option") or right before "not available" is not an offer.
 const NEGATION_BEFORE_RE =
-  /\b(?:no|not|never|without|cannot|can't|cant|won't|wont|isn't|is not|doesn't|does not|don't|do not|unable to|non)\b[^.!?;]{0,18}$/i;
+  /\b(?:no|not|never|without|cannot|can't|cant|won't|wont|isn't|is not|doesn't|does not|don't|do not|unable to|non)\b[^.!?;,]{0,18}$/i;
 const NEGATION_AFTER_RE =
   /^[^.!?;]{0,12}\b(?:not (?:available|offered|accepted|considered|an option|possible)|n\/a|unavailable)\b/i;
+
+// A list that opens with "No": "No wholesalers, contract assignments, or
+// owner financing." Unless the clause also says the terms ARE offered
+// ("No HOA, owner financing available").
+const CLAUSE_NEGATION_RE = /^\s*(?:no|not|never|without|nor|we do not|we don't|does not|doesn't|will not|won't|cannot|can't)\b/i;
+const CLAUSE_LIST_RE = /,|\bor\b|\bnor\b|\//i;
+const CLAUSE_AFFIRM_RE = /\b(?:available|offered|offering|possible|considered|consider|welcome|accepted|accepting|ok|okay|open to|will|can)\b/i;
 
 function offered(text: string, index: number, length: number): boolean {
   const before = text.slice(Math.max(0, index - 30), index);
   const after = text.slice(index + length, index + length + 30);
-  return !NEGATION_BEFORE_RE.test(before) && !NEGATION_AFTER_RE.test(after);
+  if (NEGATION_BEFORE_RE.test(before) || NEGATION_AFTER_RE.test(after)) return false;
+  const start = Math.max(...[".", "!", "?", ";", "\n"].map((c) => text.lastIndexOf(c, index - 1))) + 1;
+  const endRel = text.slice(index + length).search(/[.!?;\n]/);
+  const lead = text.slice(start, index);
+  const rest = text.slice(index + length, endRel < 0 ? undefined : index + length + endRel);
+  if (CLAUSE_NEGATION_RE.test(lead) && CLAUSE_LIST_RE.test(lead) && !CLAUSE_AFFIRM_RE.test(lead + " " + rest)) return false;
+  return true;
 }
 
 export interface CreativeMatch {
@@ -253,9 +266,10 @@ export function creativeTerms(l: AduResearchListing): string {
   const money = "\\$\\s?\\d{1,3}(?:,\\d{3})*(?:\\d+)?(?:\\.\\d+)?\\s?[kK]?\\b";
   const bal = text.match(new RegExp(`(?:balance|owed|owes|payoff|loan amount|mortgage of)[^$.]{0,25}(${money})`, "i"));
   if (bal) parts.push(`Loan balance ${bal[1].replace(/\s+/g, "")}`);
+  // Only an amount called a payment: "$650/mo" alone is usually the rent
   const pay =
-    text.match(new RegExp(`(${money})\\s*(?:\\/\\s?mo(?:nth)?\\b|per month|a month|monthly)`, "i")) ??
-    text.match(new RegExp(`(?:monthly payments?|payments? of|piti)[^$.]{0,20}(${money})`, "i"));
+    text.match(new RegExp(`(?:monthly payments?|payments? (?:of|are|is|would be|around|about)|piti|mortgage payment)[^$.]{0,20}(${money})`, "i")) ??
+    text.match(new RegExp(`(${money})\\s*(?:\\/\\s?mo(?:nth)?\\b|per month|a month|monthly)\\s*(?:payments?|piti|mortgage)`, "i"));
   if (pay) parts.push(`Monthly payment ${pay[1].replace(/\s+/g, "")}`);
   const down =
     text.match(new RegExp(`(${money}|\\d{1,2}\\s?%)\\s*down\\b`, "i")) ??

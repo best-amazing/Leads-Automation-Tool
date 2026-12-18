@@ -35,6 +35,7 @@ import * as crypto from "crypto";
 import * as dns from "dns";
 
 import { logger } from "../../utils/logger";
+import { countStat } from "../../utils/daily-stats";
 import { sleep } from "../../utils/browser";
 
 const OXYLABS_ENDPOINT = "realtime.oxylabs.io";
@@ -463,6 +464,7 @@ async function attemptOxylabs(
 
     bump(scope, "requests");
     addDailyCount();
+    countStat(scope, "oxylabs_requests");
     let resp: { status: number; body: string } | undefined;
     // A dropped connection or a DNS hiccup is worth two quick retries; it isn't a rate limit
     for (let netTry = 0; !resp; netTry++) {

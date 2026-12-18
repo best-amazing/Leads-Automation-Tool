@@ -10,6 +10,8 @@ import {
   findCreativeKeywords,
 } from "../core/creative-financing";
 import { buildCreativeSheetRow, CREATIVE_SHEET_HEADERS } from "../../../utils/google-sheets";
+import { zipMatch } from "../core/adu-keywords";
+process.env.DAILY_STATS = "off"; // never count test runs into the real daily table
 
 const kw = (text: string) => findCreativeKeywords(text).map((m) => m.keyword);
 
@@ -42,6 +44,10 @@ const cases: Array<[string, string[]]> = [
   ["Eligible for down payment assistance programs", []],
   ["Bring your down payment and your lender", []],
   ["Beautiful 4 bed 2 bath home with a big yard", []],
+  // Seen on Zillow 12/18: a list of things NOT accepted
+  ["Cash or conventional. No wholesalers, contract assignments, or owner financing.", []],
+  ["No HOA, owner financing available.", ["owner financing"]],
+  ["No wholesalers. Owner financing possible.", ["owner financing"]],
 ];
 for (const [text, expected] of cases) {
   assert.deepEqual(kw(text), expected, `keywords in "${text}"`);
@@ -112,5 +118,15 @@ assert.equal(col("Matched Keyword(s)"), "owner financing, down payment");
 assert.equal(col("Terms Details"), "Down $10,000");
 assert.equal(col("Phone Number"), "614-555-0101");
 assert.equal(col("Link"), "https://columbus.craigslist.org/reo/d/x/1.html");
+
+// Rent is not a payment; a stated payment is
+assert.equal(creativeTerms({ description: "Tenant pays $670/mo. Owner financing." } as any), "");
+assert.equal(creativeTerms({ description: "Owner financing, monthly payment of $900" } as any), "Monthly payment $900");
+
+// ZIP: the 5 digits after the state, not a 5-digit house number
+assert.deepEqual(zipMatch("15610 Holmes Ave, Cleveland, OH 44110"), ["44110"]);
+assert.deepEqual(zipMatch("10210 Pierpont Ave, Cleveland, OH, 44108"), ["44108"]);
+assert.deepEqual(zipMatch("12 Main St 43201"), ["43201"]);
+assert.equal(zipMatch("12 Main St"), null);
 
 console.log("creative-financing tests passed");

@@ -22,6 +22,8 @@ import {
   validateLeadZip,
 } from "../filters/adu-research.scraper";
 import { fetchRedfinSchools, highSchoolOf } from "../../redfin/redfin.schools";
+import { lookupRedfinEstimate } from "../../redfin/redfin.address.enricher";
+import { displayAddress } from "./adu-csv-writer";
 import { AduDedupeTracker } from "./adu-dedupe-tracker";
 import { AduResearchListing } from "./adu-research.parser";
 import { resolvePublicRecords } from "./public-records";
@@ -62,8 +64,18 @@ async function routeCreative(
   if (!matches.length) return false;
   if (!passesTargetStateGate(listing) || !validateLeadZip(listing)) return false;
   let failure = creativeCriteriaFailure(listing);
-  if (!failure) {
+  if (!failure && !listing.schoolRating) {
     await ensureRedfinSchool(listing, tag);
+    // Zillow pages no longer carry schools: find the home on Redfin by address
+    if (!listing.schoolRating && process.env.ADU_REDFIN_SCHOOLS !== "false") {
+      try {
+        const rf = await lookupRedfinEstimate(displayAddress(listing));
+        const hs = rf.found && rf.url ? highSchoolOf(await fetchRedfinSchools(rf.url)) : undefined;
+        if (hs?.rating) listing.schoolRating = `${hs.rating}/10`;
+      } catch (err) {
+        logger.debug(`${tag} Redfin school lookup failed for ${listing.address}: ${err instanceof Error ? err.message : err}`);
+      }
+    }
     failure = creativeCriteriaFailure(listing);
   }
   if (failure) {

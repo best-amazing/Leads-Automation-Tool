@@ -166,3 +166,17 @@ export function aduKeywordPattern(kw: string): RegExp | undefined {
 export function findAduKeyword(text: string): string | undefined {
   return ADU_KEYWORD_PATTERNS.find(({ re }) => re.test(text))?.kw;
 }
+
+/**
+ * The ZIP in an address: the 5 digits after the state ("…, OH 44110"), else
+ * the last 5-digit group. The first 5-digit group is often the house number
+ * ("15610 Holmes Ave, Cleveland, OH 44110"). Returned as a one-item array so
+ * callers can keep `match[0]`.
+ */
+export function zipMatch(address: string | undefined | null): [string] | null {
+  if (!address) return null;
+  const afterState = address.match(/\b[A-Z]{2},?\s+(\d{5})(?:-\d{4})?\b/);
+  if (afterState) return [afterState[1]];
+  const all = address.match(/\b\d{5}\b/g);
+  return all && all.length ? [all[all.length - 1]] : null;
+}

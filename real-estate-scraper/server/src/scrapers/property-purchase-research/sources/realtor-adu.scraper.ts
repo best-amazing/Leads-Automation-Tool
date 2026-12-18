@@ -4,7 +4,7 @@ import { ScraperOptions } from "../../base.scraper";
 import { AduResearchListing } from "../core/adu-research.parser";
 import { passesAduFilter } from "../filters/adu-research.scraper";
 import { logger } from "../../../utils/logger";
-import { findAduKeyword } from "../core/adu-keywords";
+import { findAduKeyword, zipMatch } from "../core/adu-keywords";
 
 export class RealtorAduScraper extends RealtorScraper {
   readonly sourceName = "realtor-adu";
@@ -32,7 +32,7 @@ export class RealtorAduScraper extends RealtorScraper {
       // Extract zip from address
       let zip: string | undefined;
       if (listing.address) {
-        const match = listing.address.match(/\b\d{5}(-\d{4})?\b/);
+        const match = zipMatch(listing.address);
         if (match) zip = match[0];
       }
 

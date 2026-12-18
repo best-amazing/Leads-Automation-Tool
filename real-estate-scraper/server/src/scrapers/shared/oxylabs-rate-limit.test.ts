@@ -22,6 +22,7 @@ import {
   markOxylabsRateLimited,
   oxylabsFetchDetailed,
 } from "./oxylabs";
+process.env.DAILY_STATS = "off"; // never count test runs into the real daily table
 
 const PAGE = `<html><head><title>Homes</title></head><body>${"x".repeat(6_000)}</body></html>`;
 const ok = (content: string, status = 200) => ({ status: 200, body: JSON.stringify({ results: [{ content, status_code: status }] }) });

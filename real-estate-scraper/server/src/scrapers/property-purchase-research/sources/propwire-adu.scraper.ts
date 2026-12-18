@@ -29,7 +29,7 @@ import { filterUnseenIds, markSeenIds } from "../../../utils/backfill-store";
 import { propwirePropertySearch, PropwireSessionError } from "../../propwire/propwire.oxylabs";
 import { parsePropwireApiResponse } from "../../propwire/propwire.parser";
 import { AduResearchListing } from "../core/adu-research.parser";
-import { findAduKeyword, TARGET_STATES } from "../core/adu-keywords";
+import { findAduKeyword, TARGET_STATES, zipMatch } from "../core/adu-keywords";
 import { ADU_STATE_MARKETS } from "../core/adu-markets";
 import {
   passesKeywordOrStrictFilter,
@@ -92,7 +92,7 @@ export class PropwireAduScraper {
       source: this.sourceName,
       totalBedrooms: l.bedrooms,
       matchedKeyword: findAduKeyword([l.title, l.description, l.address].join(" ").toLowerCase()),
-      zip: l.address?.match(/\b\d{5}(-\d{4})?\b/)?.[0],
+      zip: zipMatch(l.address)?.[0],
     }) as AduResearchListing);
     const passed = adu.filter((l) => passesLocationFilter(l) && passesKeywordOrStrictFilter(l) && passesPropertyCriteria(l));
 

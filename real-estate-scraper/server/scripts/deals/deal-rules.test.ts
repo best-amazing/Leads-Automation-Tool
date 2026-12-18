@@ -29,6 +29,7 @@ import {
   summarizeDay,
   todayEastern,
 } from "./deal-sheet";
+process.env.DAILY_STATS = "off"; // never count test runs into the real daily table
 
 // A deal that meets every rule
 const good: DealRow = {

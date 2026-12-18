@@ -16,6 +16,7 @@ import {
   strictCriteriaFailure,
   passesKeywordOrStrictFilter,
 } from "../filters/adu-research.scraper";
+process.env.DAILY_STATS = "off"; // never count test runs into the real daily table
 
 const a = { address: "53316 Nadine Street, South Bend, IN, 46637" };
 const b = {

@@ -22,6 +22,7 @@
 import { prisma } from "../db/client";
 import { Prisma } from "@prisma/client";
 import { logger } from "./logger";
+import { countStat } from "./daily-stats";
 
 const INSERT_CHUNK = 5_000;
 const LOOKUP_CHUNK = 1_000;
@@ -120,10 +121,12 @@ export async function filterUnseenIds(
 /** Records IDs as seen for `source` (idempotent). */
 export async function markSeenIds(source: string, ids: string[]): Promise<void> {
   for (let i = 0; i < ids.length; i += INSERT_CHUNK) {
-    await prisma.backfillSeenId.createMany({
+    const { count } = await prisma.backfillSeenId.createMany({
       data: ids.slice(i, i + INSERT_CHUNK).map((listingId) => ({ source, listingId })),
       skipDuplicates: true,
     });
+    // Only the ones inserted now are new today
+    countStat(source, "new_listings", count);
   }
 }
 

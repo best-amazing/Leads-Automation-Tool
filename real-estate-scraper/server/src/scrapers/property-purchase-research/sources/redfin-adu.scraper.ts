@@ -8,7 +8,7 @@ import {
   passesPropertyCriteria,
 } from "../filters/adu-research.scraper";
 import { logger } from "../../../utils/logger";
-import { findAduKeyword } from "../core/adu-keywords";
+import { findAduKeyword, zipMatch } from "../core/adu-keywords";
 import { ADU_REDFIN_MARKETS } from "../core/adu-markets";
 import { descriptionQueue } from "../../../utils/queue";
 
@@ -53,7 +53,7 @@ export class RedfinAduScraper extends RedfinScraper {
 
       let zip: string | undefined;
       if (listing.address) {
-        const match = listing.address.match(/\b\d{5}(-\d{4})?\b/);
+        const match = zipMatch(listing.address);
         if (match) zip = match[0];
       }
 

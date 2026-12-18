@@ -21,7 +21,7 @@ import {
   getLastBackfillStatus,
   saveBackfillStatus,
 } from "../../../utils/backfill-store";
-import { findAduKeyword } from "../core/adu-keywords";
+import { findAduKeyword, zipMatch } from "../core/adu-keywords";
 import { ADU_ZILLOW_MARKETS } from "../core/adu-markets";
 import { sleep, jitter } from "../../../utils/browser";
 import { descriptionQueue } from "../../../utils/queue";
@@ -266,7 +266,7 @@ export class ZillowAduScraper extends ZillowScraper {
           // Extract zip from address
           let zip: string | undefined;
           if (rawListing.address) {
-            const match = rawListing.address.match(/\b\d{5}(-\d{4})?\b/);
+            const match = zipMatch(rawListing.address);
             if (match) zip = match[0];
           }
 

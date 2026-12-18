@@ -6,6 +6,7 @@ import {
 } from "../scrapers/property-purchase-research/core/adu-csv-writer";
 import * as os from "os";
 import { logger } from "./logger";
+import { countStat } from "./daily-stats";
 import { AduResearchListing } from "../scrapers/property-purchase-research/core/adu-research.parser";
 import {
   creativeBaths,
@@ -199,8 +200,9 @@ function addressParts(l: AduResearchListing): { street: string; city: string; st
 export function buildCreativeSheetRow(l: AduResearchListing): any[] {
   const matches: CreativeMatch[] = (l as any).creativeKeywords ?? creativeMatches(l);
   const text = creativeHaystack(l);
-  const phone = l.ownerPhone || text.match(/\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}\b/)?.[0] || "";
-  const email = l.ownerEmail || text.match(/[\w.+-]+@[\w-]+\.[\w.]+/)?.[0] || "";
+  const agent = l as any;
+  const phone = l.ownerPhone || agent.agentPhone || text.match(/\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}\b/)?.[0] || "";
+  const email = l.ownerEmail || agent.agentEmail || text.match(/[\w.+-]+@[\w-]+\.[\w.]+/)?.[0] || "";
   const { street, city, state } = addressParts(l);
   const units = creativePropertyType(l).startsWith("Duplex") ? 2 : 1;
   return [
@@ -220,8 +222,8 @@ export function buildCreativeSheetRow(l: AduResearchListing): any[] {
     l.price ? `$${l.price.toLocaleString()}` : "",
     creativeTerms(l),
     matches.map((m) => m.keyword).join(", "),
-    matches.map((m) => m.snippet).join(" | ").slice(0, 1000),
-    l.ownerName || "",
+    [...new Set(matches.map((m) => m.snippet))].join(" | ").slice(0, 1000),
+    l.ownerName || agent.agentName || "",
     phone,
     email,
     l.url || "",
@@ -588,6 +590,7 @@ async function writeAduResearchToSheetsNow(
     return;
   }
 
+  let heldCounted = false; // a retry must not count the same held leads twice
   let attempt = 0;
   const maxRetries = 3;
 
@@ -729,6 +732,12 @@ async function writeAduResearchToSheetsNow(
       const remaining = cap > 0 ? Math.max(0, cap - countToday(colA)) : Infinity;
       const overflow = keptRows.slice(remaining).map(({ listing }) => listing).filter(Boolean);
       saveHoldover(target, overflow);
+      const bySource = (list: AduResearchListing[], metric: string) => {
+        for (const l of list) countStat(l?.source, `${metric}:${target}`);
+      };
+      // Held back by the cap (a lead already in the holdover file was counted when first held)
+      if (!heldCounted) bySource(overflow.filter((l) => newListings.includes(l)), "held_back");
+      heldCounted = true;
       if (overflow.length) {
         logger.info(
           `[sheets:${target}] Daily cap of ${cap} reached — holding ${overflow.length} lead(s) for tomorrow`,
@@ -794,6 +803,9 @@ async function writeAduResearchToSheetsNow(
           values: newRows,
         },
       });
+
+      // Daily count of rows written, by the site each lead came from
+      bySource(keptRows.slice(0, remaining).map(({ listing }) => listing), "written");
 
       // Update caches
       st.lastRow += newRows.length;

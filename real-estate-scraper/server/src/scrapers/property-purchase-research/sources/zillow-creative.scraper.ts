@@ -29,7 +29,7 @@ import { extractNextData } from "../../zillow/zillow.scraper";
 import { parseZillowResults } from "../../zillow/zillow.parser";
 import { RawListing } from "../../../types/listing";
 import { AduResearchListing } from "../core/adu-research.parser";
-import { TARGET_STATES } from "../core/adu-keywords";
+import { TARGET_STATES, zipMatch } from "../core/adu-keywords";
 import { creativeCriteriaFailure } from "../core/creative-financing";
 import { passesLocationFilter } from "../filters/adu-research.scraper";
 
@@ -110,7 +110,7 @@ export class ZillowCreativeScraper {
         description: "",
         source: this.sourceName,
         totalBedrooms: raw.bedrooms,
-        zip: raw.address?.match(/\b\d{5}(-\d{4})?\b/)?.[0],
+        zip: zipMatch(raw.address)?.[0],
         daysOnMarket: raw.daysOnMarket ?? raw.daysOnZillow,
         creativeOnly: true,
       } as AduResearchListing;

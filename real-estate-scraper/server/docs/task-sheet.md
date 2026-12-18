@@ -6,13 +6,16 @@ Status: **Done** · **Built, needs you** (the code is there; it waits for a sign
 
 ## 1. Where things stand
 
-The server covers three sheets. Each one is fed by scrapers that fetch pages through Oxylabs (the paid username/password plan).
+The server covers four sheets. Each one is fed by scrapers that fetch pages through Oxylabs (the paid username/password plan).
 
 | Sheet | What lands there | Today |
 |---|---|---|
 | **Tool 1**: "Eddy Property Research Tool 1" | Listings whose description matches an ADU / extra-unit keyword | The server run exists but hasn't been tested since the move to Oxylabs. Results pasted from the browser scripts are still imported by hand (`npm run console:import`) |
 | **Tool 2**: "Eddy Property under200k_Tool2" | Listings under $200k that pass the strict rules | Same as Tool 1: they share one run |
 | **Deals**: Team JED, "Automated Deal Sourcing" tab | Off-market multi-unit deals under $300k that pass the Zillow check, with 2+ estimates, ranked by equity | Works end to end on the server, with one command. It writes to the tab only when asked (`--write`) |
+| **List #5**: Team JED, "Creative Finance Deals - Sheet 5" tab | Single-family homes and duplexes, 4+ beds, 2+ baths, any year and price, high school 3+, with a creative financing keyword (owner financing, land contract, assumable …) | Built 2026-12-18. Fed by every Tool 1/Tool 2 source plus Zillow's own keyword search (core/creative-financing.ts, sources/zillow-creative.scraper.ts) |
+
+Every sheet takes at most 30 new rows a day (`ADU_DAILY_CAP`, deals: `DEALS_DAILY_CAP`). Leads past the cap are written first the next day.
 
 ## 2. Waiting on you
 
@@ -108,6 +111,22 @@ Then (not started):
 - O1.9: a week of clean cron runs.
 - O1.10: note in the README that the browser scripts are the fallback only.
 
+## 5b. List #5: On & Off Market Creative Leads
+
+| Part | Status |
+|---|---|
+| Rules: SFR/duplex (3+ units out), 4+ beds, 2+ baths (from the listing or its text), any year, any price, high school 3+ (blank when unknown), 1+ creative keyword; "no owner financing" and the like are skipped | **Done 2026-12-18** |
+| Columns: market status, source, address, type, units, beds, baths, year, school, price, terms (rate, balance, payment, down), keywords, quote, contact, link | **Done** |
+| Every Tool 1/Tool 2 source (Zillow, Redfin, Coldwell Banker, Craigslist, Creativelisting, InvestorLift, Crexi) also checked for List #5 | **Done** |
+| Zillow keyword search: 10 phrases × every target state, 4+ beds, 2+ baths, cached 24 h | **Done** |
+| Deal sites (OfferMarket, BiggerPockets, New Western, Wadzoo) | Not started: they feed the deals tab only |
+| Facebook / WhatsApp posts pasted into a List #5 option of `deals:paste` | Not started |
+| Listing agent name and phone from Zillow | Not started: filled only when the text has them |
+
+## 5c. Daily counts (database)
+
+Every process adds to the `PipelineDailyCount` table (one row per day, site and measure; New York days), saved every 30 seconds: new listings seen, full checks, rows written and leads held back per tab (Tool 1, Tool 2, List #5, deals), and Oxylabs requests. Read it with `npm run stats:daily`. Added 2026-12-18 (migration `20261218120000_pipeline_daily_count`, already applied to the database).
+
 ## 6. Running it unattended
 
 | Task | Status | Old IDs |
@@ -140,6 +159,7 @@ Then (not started):
 
 | Command | What it does |
 |---|---|
+| `npm run stats:daily -- [YYYY-MM-DD] [--days 7]` | Daily counts per site from the database: new listings, full checks, rows written and held back per tab, Oxylabs requests |
 | `npm run pipelines` | Every pipeline in one process: Tool 1, Tool 2 and the Deals tab, all non-stop, and the sheet writer |
 | `npm run deals:paste -- <file> --source "Flip Indy" [--city Indianapolis --state IN] [--write]` | Deals from pasted emails or posts → Zillow check → import |
 | `npm run env:server` | Build `.env.server` to paste into the server, sign-in files included |

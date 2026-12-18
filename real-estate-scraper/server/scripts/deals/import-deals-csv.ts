@@ -32,6 +32,7 @@ import * as path from "path";
 import { google, sheets_v4 } from "googleapis";
 import { readDealRows, DealRow } from "./deal-columns";
 import { qualifyDeal } from "./deal-rules";
+import { countStat, flushStats } from "../../src/utils/daily-stats";
 import {
   DEAL_SHEET_HEADERS,
   buildDealSheetRow,
@@ -311,10 +312,15 @@ async function main() {
     });
     await sortTab(sheets, sheetId);
     console.log(`\n✓ Added ${toAdd.length} deal(s) to "${TAB}" and re-sorted it by highest equity.`);
+    // Daily counts (PipelineDailyCount), by the deal's source
+    for (const r of toAdd) countStat(String(r[col("Source")] || "deals"), "written:deals");
     tab = await readTab(sheets);
   } else if (!dryRun && !toAdd.length) {
     console.log("\nNothing new to write.");
   }
+
+  if (!dryRun && heldBack.length) countStat("deals", "held_back:deals", heldBack.length);
+  if (!dryRun) await flushStats();
 
   // ── Daily summary ────────────────────────────────────────────────────────
   const day = summarizeDay(dryRun ? [...tab.rows, ...toAdd] : tab.rows, date);

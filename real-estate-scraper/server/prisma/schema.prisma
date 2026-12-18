@@ -296,3 +296,22 @@ model AduDedupeKey {
 
   @@index([createdAt])
 }
+
+// Daily pipeline counts: one row per day (America/New_York), source and
+// metric, incremented as the pipelines run (src/utils/daily-stats.ts).
+//   source: a scraper ("zillow-adu", "craigslist-adu" …), an Oxylabs scope,
+//           or "deals"
+//   metric: "new_listings" (first time seen), "checked" (full check in the
+//           worker), "written:main|strict|creative|deals", "held_back:<tab>"
+//           (past the daily cap), "oxylabs_requests"
+// Read it with `npm run stats:daily -- [YYYY-MM-DD]`.
+model PipelineDailyCount {
+  day       String
+  source    String
+  metric    String
+  count     Int      @default(0)
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@id([day, source, metric])
+  @@index([day])
+}

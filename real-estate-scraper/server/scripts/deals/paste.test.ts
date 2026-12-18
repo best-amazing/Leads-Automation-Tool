@@ -1,6 +1,7 @@
 // scripts/deals/paste.test.ts — checks for the pasted-email parser (npm run test:deals-paste)
 import assert from "node:assert/strict";
 import { parsePasted } from "./paste";
+process.env.DAILY_STATS = "off"; // never count test runs into the real daily table
 
 const email = `
 Subject: NEW DEALS this week - Louisville

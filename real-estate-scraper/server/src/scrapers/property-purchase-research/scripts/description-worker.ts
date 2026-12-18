@@ -19,6 +19,7 @@ import { appendAduResult } from '../core/adu-csv-writer';
 import { queueAduSheetWrite } from '../../../utils/google-sheets';
 import { AduDedupeTracker } from '../core/adu-dedupe-tracker';
 import { routeLead } from '../core/lead-router';
+import { countStat } from '../../../utils/daily-stats';
 
 const tracker = new AduDedupeTracker();
 
@@ -81,6 +82,7 @@ async function processZillow(job: Job) {
   let lotSqft: number | undefined;
   let hoaFee: number | undefined;
   let homeType: string | undefined;
+  let agent: { agentName?: string; agentPhone?: string; agentEmail?: string } = {};
 
   try {
     const FETCH_TIMEOUT_MS = Number(process.env.ADU_FETCH_TIMEOUT_MS ?? 180_000);
@@ -107,7 +109,17 @@ async function processZillow(job: Job) {
               const propData = cache[key]?.property;
               if (propData) {
                 if (!description && propData.description) description = propData.description;
-                if (propData.yearBuilt) yearBuilt = Number(propData.yearBuilt);
+                // Zillow moved yearBuilt into resoFacts (seen 2026-12-18)
+                const yb = propData.yearBuilt ?? propData.resoFacts?.yearBuilt;
+                if (yb) yearBuilt = Number(yb);
+                const ai = propData.attributionInfo;
+                if (ai) {
+                  agent = {
+                    agentName: [ai.agentName, ai.brokerName && `(${String(ai.brokerName).trim()})`].filter(Boolean).join(" ") || undefined,
+                    agentPhone: ai.agentPhoneNumber || ai.brokerPhoneNumber || undefined,
+                    agentEmail: ai.agentEmail || undefined,
+                  };
+                }
                 if (propData.homeStatus) status = propData.homeStatus;
                 if (propData.homeType) homeType = String(propData.homeType);
                 // Monthly HOA: numeric field, else resoFacts text like "$45 monthly"
@@ -147,6 +159,7 @@ async function processZillow(job: Job) {
     lotSqft: lotSqft ?? preFilter.lotSqft,
     hoaFee: hoaFee ?? preFilter.hoaFee,
     homeType: homeType ?? preFilter.homeType,
+    ...agent,
   } as AduResearchListing;
 
   const haystack = [enriched.title, enriched.description, enriched.address].join(' ').toLowerCase();
@@ -269,6 +282,8 @@ export const worker = createDescriptionWorker(async (job, token) => {
   }
 
   logger.info(`[worker] Processing job ${job.id} for source ${source}`);
+  // Counted by the site the listing came from (zillow-creative jobs use the Zillow fetch)
+  countStat(job.data.preFilter?.source ?? job.data.listing?.source ?? source, "checked");
 
   if (source === 'zillow-adu') {
     if (job.data.listing) {
