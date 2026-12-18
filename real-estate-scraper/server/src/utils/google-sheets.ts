@@ -565,6 +565,20 @@ export async function isDailyCapReached(target: SheetTarget): Promise<boolean | 
   return n == null ? null : n >= cap;
 }
 
+const capCache = new Map<SheetTarget, { at: number; reached: boolean | null }>();
+/**
+ * isDailyCapReached, read from the sheet at most every few minutes
+ * (ADU_CAP_CHECK_MINUTES, default 5): the worker asks it once per job.
+ */
+export async function isDailyCapReachedCached(target: SheetTarget): Promise<boolean | null> {
+  const maxAge = Number(process.env.ADU_CAP_CHECK_MINUTES ?? 5) * 60_000;
+  const hit = capCache.get(target);
+  if (hit && Date.now() - hit.at < maxAge) return hit.reached;
+  const reached = await isDailyCapReached(target).catch(() => null);
+  capCache.set(target, { at: Date.now(), reached });
+  return reached;
+}
+
 async function writeAduResearchToSheetsNow(
   newListings: AduResearchListing[],
   target: SheetTarget,

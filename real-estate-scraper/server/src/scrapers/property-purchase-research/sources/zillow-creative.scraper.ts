@@ -19,11 +19,19 @@
 //   ZILLOW_CREATIVE_PAGES        pages per search, 41 homes each (default 3)
 //   ZILLOW_CREATIVE_CACHE_HOURS  reuse a search page this long (default 24)
 //   ZILLOW_CREATIVE_ENABLED      "false" to turn this source off
+//   ZILLOW_CREATIVE_DAILY_JOBS   most detail checks queued a day (default 150)
+//
+// Sharing the queue with Tool 1/Tool 2: these jobs carry a BullMQ priority, and
+// BullMQ runs every job without one first, so Tool 1/Tool 2 listings are never
+// stuck behind List #5's. Listings are queued newest first, up to the daily
+// number; the rest stay unseen for the next run. Once List #5 has today's rows
+// (ADU_DAILY_CAP) the search is skipped, and the worker drops waiting jobs.
 // ─────────────────────────────────────────────────────────────────────────────
 import { logger } from "../../../utils/logger";
 import { descriptionQueue } from "../../../utils/queue";
 import { filterUnseenIds, markSeenIds } from "../../../utils/backfill-store";
-import { isSheetTargetConfigured } from "../../../utils/google-sheets";
+import { isDailyCapReachedCached, isSheetTargetConfigured } from "../../../utils/google-sheets";
+import { countStat, flushStats, readStats, statsDay } from "../../../utils/daily-stats";
 import { oxylabsFetch } from "../../shared/oxylabs";
 import { extractNextData } from "../../zillow/zillow.scraper";
 import { parseZillowResults } from "../../zillow/zillow.parser";
@@ -40,6 +48,16 @@ export const ZILLOW_CREATIVE_KEYWORDS = (
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
+
+/** BullMQ priority of these jobs: jobs with none (Tool 1/Tool 2) go first. */
+export const CREATIVE_JOB_PRIORITY = 10;
+
+/** Detail checks this source has queued today (from the daily counts). */
+async function queuedToday(source: string): Promise<number> {
+  await flushStats();
+  const rows = await readStats(statsDay());
+  return rows.find((r) => r.source === source && r.metric === "queued")?.count ?? 0;
+}
 
 /** Zillow search URL: a state, a remarks phrase, 4+ beds, 2+ baths, newest first. */
 export function zillowKeywordSearchUrl(state: string, phrase: string, page = 1): string {
@@ -72,6 +90,16 @@ export class ZillowCreativeScraper {
       logger.info(`[${this.sourceName}] off until the List #5 tab is set (ADU_CREATIVE_SHEET_TAB)`);
       return [];
     }
+    if ((await isDailyCapReachedCached("creative")) === true) {
+      logger.info(`[${this.sourceName}] List #5 has today's rows: no search this run`);
+      return [];
+    }
+    const dailyJobs = Number(process.env.ZILLOW_CREATIVE_DAILY_JOBS ?? 150);
+    const room = dailyJobs > 0 ? dailyJobs - (await queuedToday(this.sourceName)) : Infinity;
+    if (room <= 0) {
+      logger.info(`[${this.sourceName}] ${dailyJobs} detail checks already queued today: no search this run`);
+      return [];
+    }
     const pages = Number(process.env.ZILLOW_CREATIVE_PAGES ?? 3);
     const cacheTtlMs = Number(process.env.ZILLOW_CREATIVE_CACHE_HOURS ?? 24) * 3_600_000;
     logger.info(
@@ -102,9 +130,18 @@ export class ZillowCreativeScraper {
     }
 
     const unseen = await filterUnseenIds(this.sourceName, [...byUrl.keys()]);
-    const fresh = unseen.slice(0, this.options.maxListings ?? Infinity).map((u) => byUrl.get(u)!);
+    // Newest first across every state and phrase
+    const age = (l: RawListing) => Number(l.daysOnMarket ?? l.daysOnZillow ?? Infinity);
+    const candidates = unseen
+      .slice(0, this.options.maxListings ?? Infinity)
+      .map((u) => byUrl.get(u)!)
+      .sort((a, b) => age(a) - age(b));
     const queued: AduResearchListing[] = [];
-    for (const raw of fresh) {
+    // Listings looked at this run (queued or ruled out); the rest stay unseen
+    const fresh: RawListing[] = [];
+    for (const raw of candidates) {
+      if (queued.length >= room) break;
+      fresh.push(raw);
       const preFilter = {
         ...raw,
         description: "",
@@ -128,12 +165,14 @@ export class ZillowCreativeScraper {
         queued.map((preFilter) => ({
           name: "fetch-description",
           data: { source: "zillow-adu", url: preFilter.url, preFilter },
+          opts: { priority: CREATIVE_JOB_PRIORITY },
         })),
       );
+      countStat(this.sourceName, "queued", queued.length);
     }
     await markSeenIds(this.sourceName, fresh.map((l) => l.url));
     logger.info(
-      `[${this.sourceName}] ✓ ${queued.length} queued for a detail check (${fresh.length} new of ${byUrl.size} found)`,
+      `[${this.sourceName}] ✓ ${queued.length} queued for a detail check (${fresh.length} looked at, ${unseen.length} new of ${byUrl.size} found; room today ${room})`,
     );
     return queued;
   }

@@ -16,7 +16,7 @@ import { extractLid } from '../../coldwellbanker/coldwellbanker.scraper';
 import { unmarkSeenIds } from '../../../utils/backfill-store';
 
 import { appendAduResult } from '../core/adu-csv-writer';
-import { queueAduSheetWrite } from '../../../utils/google-sheets';
+import { isDailyCapReachedCached, queueAduSheetWrite } from '../../../utils/google-sheets';
 import { AduDedupeTracker } from '../core/adu-dedupe-tracker';
 import { routeLead } from '../core/lead-router';
 import { countStat } from '../../../utils/daily-stats';
@@ -287,6 +287,16 @@ export const worker = createDescriptionWorker(async (job, token) => {
     await job.updateData({ ...job.data, _slotAt: delayUntil });
     await job.moveToDelayed(delayUntil, token);
     throw new DelayedError();
+  }
+
+  // A List #5-only job is no use once List #5 has today's rows: skip it
+  // without a fetch, and forget it was seen so a later search can queue it again.
+  const pre = job.data.preFilter;
+  if (pre?.creativeOnly && (await isDailyCapReachedCached('creative')) === true) {
+    logger.info(`[worker] List #5 is full for today: skipped job ${job.id} (${pre.address ?? job.data.url})`);
+    if (pre.source && job.data.url) await unmarkSeenIds(pre.source, [job.data.url]).catch(() => undefined);
+    countStat(pre.source, 'skipped_cap');
+    return;
   }
 
   logger.info(`[worker] Processing job ${job.id} for source ${source}`);
