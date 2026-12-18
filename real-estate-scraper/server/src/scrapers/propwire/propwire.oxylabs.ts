@@ -17,8 +17,9 @@ import { logger } from "../../utils/logger";
 import * as fs from "fs";
 import * as path from "path";
 import { oxylabsFetchDetailed, OxylabsFetchOptions } from "../shared/oxylabs";
+import { SERVER_ROOT } from "../../utils/server-root";
 
-export const PROPWIRE_SESSION_FILE = path.resolve(__dirname, "../../../propwire-session.json");
+export const PROPWIRE_SESSION_FILE = path.join(SERVER_ROOT, "propwire-session.json");
 const DAY = 24 * 60 * 60 * 1000;
 
 export class PropwireSessionError extends Error {}

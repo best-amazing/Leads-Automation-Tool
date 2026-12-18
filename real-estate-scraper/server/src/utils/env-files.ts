@@ -14,7 +14,9 @@
 import * as fs from "fs";
 import * as path from "path";
 
-export const SERVER_ROOT = path.resolve(__dirname, "../..");
+import { SERVER_ROOT } from "./server-root";
+
+export { SERVER_ROOT };
 
 export const ENV_FILES: Record<string, string> = {
   GOOGLE_SERVICE_ACCOUNT_KEY_B64: "amazing-properties-447020-b2f3946f4b3e.json",

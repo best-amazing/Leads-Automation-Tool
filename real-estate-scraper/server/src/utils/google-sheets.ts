@@ -21,6 +21,7 @@ import {
 } from "../scrapers/property-purchase-research/core/creative-financing";
 
 import * as path from "path";
+import { SERVER_ROOT } from "./server-root";
 
 function getServiceAccountPath(): string {
   // If the key is provided base64-encoded (e.g. on Render, where files can't
@@ -57,6 +58,7 @@ function getServiceAccountPath(): string {
     raw,
     path.resolve(raw),
     path.join(process.cwd(), "amazing-properties-447020-b2f3946f4b3e.json"),
+    path.join(SERVER_ROOT, "amazing-properties-447020-b2f3946f4b3e.json"),
     path.join(
       __dirname,
       "../..",

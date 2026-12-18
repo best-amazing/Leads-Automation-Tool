@@ -43,6 +43,8 @@ const cases: Array<[string, string[]]> = [
   ["Sale is subject to inspection and appraisal", []],
   ["Eligible for down payment assistance programs", []],
   ["Bring your down payment and your lender", []],
+  // 1304 W 73rd St (12/18): a bank loan, not seller terms
+  ["Purchase with low down payment FHA or VA financing, live in one unit, and rent the other.", []],
   ["Beautiful 4 bed 2 bath home with a big yard", []],
   // Seen on Zillow 12/18: a list of things NOT accepted
   ["Cash or conventional. No wholesalers, contract assignments, or owner financing.", []],
@@ -128,5 +130,12 @@ assert.deepEqual(zipMatch("15610 Holmes Ave, Cleveland, OH 44110"), ["44110"]);
 assert.deepEqual(zipMatch("10210 Pierpont Ave, Cleveland, OH, 44108"), ["44108"]);
 assert.deepEqual(zipMatch("12 Main St 43201"), ["43201"]);
 assert.equal(zipMatch("12 Main St"), null);
+
+// 3564 W 67th St (12/18)
+assert.equal(
+  creativeTerms({ description: "Option 2: pay $17,000 down and take over payments on the existing loan of about $134,000 at 7.75%." } as any),
+  "Rate 7.75%; Loan balance $134,000; Down $17,000",
+);
+assert.deepEqual(kw("Option 2: pay $17,000 down and take over payments on the existing loan"), ["take over payments", "down payment"]);
 
 console.log("creative-financing tests passed");

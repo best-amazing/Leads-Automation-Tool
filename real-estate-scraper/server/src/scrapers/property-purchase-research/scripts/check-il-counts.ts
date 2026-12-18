@@ -6,7 +6,7 @@ const MARKETPLACE_URL = "https://investorlift.com/marketplace/";
 const PROPERTIES_API_URL =
   "https://investorlift.com/marketplace/api/customer/api/properties";
 
-const SERVER_ROOT = path.resolve(__dirname, "../../../..");
+import { SERVER_ROOT } from "../../../utils/server-root";
 const SESSION_FILE_DEFAULT = path.join(
   SERVER_ROOT,
   "investorlift-session.json",

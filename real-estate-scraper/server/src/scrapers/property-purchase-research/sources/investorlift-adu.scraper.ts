@@ -36,7 +36,7 @@ const ADDRESS_LIMIT_SENTINEL =
 const ADDRESS_FETCH_LIMIT = 5;
 const ADDRESS_REQUEST_DELAY = 800;
 
-const SERVER_ROOT = path.resolve(__dirname, "../../../..");
+import { SERVER_ROOT } from "../../../utils/server-root";
 const SESSION_FILE_DEFAULT = process.env.INVESTORLIFT_SESSION_FILE
   ? path.resolve(process.env.INVESTORLIFT_SESSION_FILE)
   : path.join(SERVER_ROOT, "investorlift-session.json");

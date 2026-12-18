@@ -58,8 +58,10 @@ export const CREATIVE_KEYWORDS: Array<[string, RegExp]> = [
 
 // "down payment" counts only next to seller carry, assumption, terms or payment wording
 const DOWN_PAYMENT_RE = /\bdown[- ]?payment\b(?! assistance)|(?:\$\s?\d[\d,]*(?:\.\d+)?\s?[kK]?|\b\d{1,2}(?:\.\d)?\s?%)\s*down\b/gi;
+// Seller carry, assumption, terms or a payment structure. Not "financing" or
+// "rate" alone: "low down payment FHA or VA financing" is a bank loan.
 const DOWN_PAYMENT_CONTEXT_RE =
-  /\b(?:seller|owner|carry|assum|terms|financ|monthly|per month|\/mo\b|interest|rate|balance|payments? of)/i;
+  /\b(?:seller|owner|carry|assum|terms|take over|existing (?:loan|mortgage)|loan balance|balance of|monthly payments?|payments? of)/i;
 
 // A match right after "no", "not", "without" … ("no owner financing", "not
 // offering a lease option") or right before "not available" is not an offer.
@@ -261,10 +263,12 @@ export function creativeSourceName(l: AduResearchListing): string {
 export function creativeTerms(l: AduResearchListing): string {
   const text = creativeHaystack(l);
   const parts: string[] = [];
-  const rate = text.match(/\b(\d(?:\.\d{1,3})?\s?%)\s*(?:interest|rate|fixed|apr|mortgage|loan)/i);
+  const rate =
+    text.match(/\b(\d{1,2}(?:\.\d{1,3})?\s?%)\s*(?:interest|rate|fixed|apr|mortgage|loan)/i) ??
+    text.match(/\b(?:loan|mortgage|note|balance)\b[^.%]{0,60}\bat (\d{1,2}(?:\.\d{1,3})?\s?%)/i);
   if (rate) parts.push(`Rate ${rate[1].replace(/\s+/g, "")}`);
   const money = "\\$\\s?\\d{1,3}(?:,\\d{3})*(?:\\d+)?(?:\\.\\d+)?\\s?[kK]?\\b";
-  const bal = text.match(new RegExp(`(?:balance|owed|owes|payoff|loan amount|mortgage of)[^$.]{0,25}(${money})`, "i"));
+  const bal = text.match(new RegExp(`(?:balance|owed|owes|payoff|loan amount|mortgage of|(?:loan|mortgage) of)[^$.]{0,25}(${money})`, "i"));
   if (bal) parts.push(`Loan balance ${bal[1].replace(/\s+/g, "")}`);
   // Only an amount called a payment: "$650/mo" alone is usually the rent
   const pay =

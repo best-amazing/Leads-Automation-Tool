@@ -30,6 +30,7 @@ import "../../../utils/env-files-init";
 import { CronJob } from "cron";
 import axios from "axios";
 import { logger } from "../../../utils/logger";
+import { SERVER_ROOT } from "../../../utils/server-root";
 import { runAduResearch } from "./run-adu-research";
 import { aduRunState } from "../core/adu-run-state";
 
@@ -201,9 +202,9 @@ function startDealsJob(): void {
       try {
         const { spawn } = await import("child_process");
         const path = await import("path");
-        const script = path.resolve(__dirname, "../../../../scripts/deals/run.ts");
+        const script = path.join(SERVER_ROOT, "scripts/deals/run.ts");
         const child = spawn(process.execPath, ["-r", "ts-node/register/transpile-only", script, sources, ...(write ? ["--write"] : [])], {
-          cwd: path.resolve(__dirname, "../../../.."),
+          cwd: SERVER_ROOT,
           env: process.env,
         });
         let log = "";
@@ -250,11 +251,11 @@ function startDealsJob(): void {
 async function dealsQualifiedOn(day: string): Promise<string> {
   const { spawn } = await import("child_process");
   const path = await import("path");
-  const script = path.resolve(__dirname, "../../../../scripts/deals/import-deals-csv.ts");
+  const script = path.join(SERVER_ROOT, "scripts/deals/import-deals-csv.ts");
   return new Promise((resolve) => {
     let out = "";
     const child = spawn(process.execPath, ["-r", "ts-node/register/transpile-only", script, "--check-cap", "--date", day], {
-      cwd: path.resolve(__dirname, "../../../.."),
+      cwd: SERVER_ROOT,
       env: process.env,
     });
     child.stdout.on("data", (d: Buffer) => (out += d.toString()));

@@ -36,6 +36,7 @@ import * as dns from "dns";
 
 import { logger } from "../../utils/logger";
 import { countStat } from "../../utils/daily-stats";
+import { SERVER_ROOT } from "../../utils/server-root";
 import { sleep } from "../../utils/browser";
 
 const OXYLABS_ENDPOINT = "realtime.oxylabs.io";
@@ -52,7 +53,7 @@ const DIRECT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 /** Cache and daily-usage folder; OXYLABS_CACHE_DIR overrides it (tests). */
-const cacheDir = () => process.env.OXYLABS_CACHE_DIR || path.resolve(__dirname, "../../../.oxylabs-cache");
+const cacheDir = () => process.env.OXYLABS_CACHE_DIR || path.join(SERVER_ROOT, ".oxylabs-cache");
 
 // ── types ───────────────────────────────────────────────────────────────────
 
