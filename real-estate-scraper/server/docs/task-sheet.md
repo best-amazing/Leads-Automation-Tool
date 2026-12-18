@@ -127,6 +127,13 @@ Then (not started):
 
 Every process adds to the `PipelineDailyCount` table (one row per day, site and measure; New York days), saved every 30 seconds: new listings seen, full checks, rows written and leads held back per tab (Tool 1, Tool 2, List #5, deals), and Oxylabs requests. Read it with `npm run stats:daily`. Added 2026-12-18 (migration `20261218120000_pipeline_daily_count`, already applied to the database).
 
+## 5d. Speed (2026-12-18)
+
+- The sites run in three lanes at once: Zillow (keyword search, then the city/statewide searches) | Coldwell Banker, then Redfin | Creativelisting, Craigslist, Crexi, Propwire. A cycle takes about as long as its slowest lane. `ADU_PARALLEL=false` goes back to one after another.
+- An empty or bot-check page gets one immediate retry on a new Oxylabs session (a 403/613 block does not).
+- A Zillow home page that still can't be read is retried by the queue (3 tries, with a new session) instead of being checked without its description and lost.
+- Not changed yet: the worker's 5 checks at a time and the Craigslist/Coldwell Banker spacing. Tune them from `npm run stats:daily` after a few days.
+
 ## 6. Running it unattended
 
 | Task | Status | Old IDs |

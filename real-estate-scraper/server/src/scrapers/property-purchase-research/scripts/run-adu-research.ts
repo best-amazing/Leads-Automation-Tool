@@ -169,32 +169,56 @@ export async function runAduResearch(): Promise<void> {
 
     // Coldwell caps each batch at CB_BACKFILL_BATCH_SIZE, so compare against
     // that — against ADU_BACKFILL_BATCH_SIZE it never ran a second batch.
-    const coldwellResults = await runContinuous(coldwell, CB_BACKFILL_BATCH_SIZE);
-    const redfinResults = await runContinuous(redfin);
-    const creativeListingResults = await runContinuous(creativeListing);
-    const craigslistResults = await runContinuous(craigslist);
-    const crexiResults = await runContinuous(crexi);
-    // Propwire needs a valid sign-in (propwire-session.json); without one it skips itself
-    const propwireResults = await runContinuous(propwire);
-    // const realtorResults = await runContinuous(realtor);
-    // const offmarketResults = await runContinuous(offmarket);
-    const zillowCreativeResults = await runContinuous(zillowCreative);
-    const zillowResults = await runContinuous(zillow);
+    //
+    // The sites run in three lanes at once (ADU_PARALLEL=false runs them one
+    // after another, as before). Each lane keeps its own order; Zillow's two
+    // searches share a lane so Zillow is never hit from two lanes at once.
+    // A cycle used to wait for every site in turn (Zillow last, behind
+    // Coldwell Banker's backlog); now it takes about as long as its slowest lane.
+    const lanes: Array<[string, Array<() => Promise<AduResearchListing[]>>]> = [
+      ["zillow", [
+        () => runContinuous(zillowCreative),
+        () => runContinuous(zillow),
+      ]],
+      ["coldwell-redfin", [
+        () => runContinuous(coldwell, CB_BACKFILL_BATCH_SIZE),
+        () => runContinuous(redfin),
+      ]],
+      ["small-sites", [
+        () => runContinuous(creativeListing),
+        () => runContinuous(craigslist),
+        () => runContinuous(crexi),
+        // Propwire needs a valid sign-in (propwire-session.json); without one it skips itself
+        () => runContinuous(propwire),
+        // () => runContinuous(realtor),
+        // () => runContinuous(offmarket),
+      ]],
+    ];
+    const runLane = async ([name, steps]: (typeof lanes)[number]) => {
+      const out: AduResearchListing[] = [];
+      for (const step of steps) out.push(...(await step()));
+      logger.info(`[runner] lane ${name} finished (${out.length} listing(s))`);
+      return out;
+    };
+    const finalResults: AduResearchListing[] = [];
+    if (process.env.ADU_PARALLEL === "false") {
+      for (const lane of lanes) finalResults.push(...(await runLane(lane)));
+    } else {
+      // One lane failing doesn't stop the others; the run still reports it
+      const settled = await Promise.allSettled(lanes.map(runLane));
+      settled.forEach((s, i) => {
+        if (s.status === "fulfilled") finalResults.push(...s.value);
+        else logger.error(`[runner] lane ${lanes[i][0]} failed: ${s.reason}`);
+      });
+      const failed = settled.find((s): s is PromiseRejectedResult => s.status === "rejected");
+      if (failed) {
+        await flushAduSheetWrites();
+        throw failed.reason;
+      }
+    }
     if (global.gc) global.gc();
     await flushAduSheetWrites();
 
-    const finalResults = [
-      ...redfinResults,
-      ...creativeListingResults,
-      ...craigslistResults,
-      ...crexiResults,
-      ...propwireResults,
-      // ...realtorResults,
-      // ...offmarketResults,
-      ...zillowCreativeResults,
-      ...zillowResults,
-      ...coldwellResults,
-    ];
 
     try {
       const DEBUG_DIR = path.resolve("logs");

@@ -87,10 +87,18 @@ async function processZillow(job: Job) {
   try {
     const FETCH_TIMEOUT_MS = Number(process.env.ADU_FETCH_TIMEOUT_MS ?? 180_000);
     // Simple promise race for timeout
+    // A retried job gets a new session: the old one already failed
     let html: string | null = await Promise.race([
-      oxylabsFetch(url, sessionId),
+      oxylabsFetch(url, job.attemptsMade > 0 ? `zillow_${Date.now()}_${job.attemptsMade}` : sessionId),
       new Promise<null>((_, reject) => setTimeout(() => reject(new Error(`[hang] detail fetch ${url} did not finish`)), FETCH_TIMEOUT_MS))
     ]);
+
+    // No page: let BullMQ retry (it backs off). Checking the listing without
+    // its description would miss every keyword, and it is already marked seen,
+    // so it would never come back. Only the last attempt goes on without it.
+    if (!html && job.attemptsMade + 1 < (job.opts.attempts ?? 1)) {
+      throw new Error(`no page for ${url}`);
+    }
 
     if (html) {
       const json = extractNextData(html);

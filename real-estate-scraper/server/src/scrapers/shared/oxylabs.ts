@@ -89,6 +89,8 @@ export interface OxylabsFetchOptions {
   directHeaders?: Record<string, string>;
   /** Reuse a cached copy younger than this. */
   cacheTtlMs?: number;
+  /** One immediate retry on a new session after an empty or bot-check page (default true). */
+  freshRetry?: boolean;
 }
 
 export type OxylabsVia = "oxylabs" | "direct" | "cache";
@@ -412,7 +414,7 @@ export function __resetOxylabsStateForTests() {
 type Attempt =
   | { kind: "ok"; content: string; status: number }
   | { kind: "retry"; reason: "rate-limited"; status?: number }
-  | { kind: "fail"; reason: OxylabsFailure; status?: number };
+  | { kind: "fail"; reason: OxylabsFailure; status?: number; freshSessionMayHelp?: boolean };
 
 async function attemptOxylabs(
   url: string,
@@ -536,12 +538,12 @@ async function attemptOxylabs(
     if (content.length < opts.minContentLength) {
       logger.warn(`${tag} Short content (${content.length} chars) — possible block`);
       bump(scope, "failed");
-      return { kind: "fail", reason: "short-content", status: inner };
+      return { kind: "fail", reason: "short-content", status: inner, freshSessionMayHelp: true };
     }
     if (looksBlocked(content)) {
       logger.warn(`${tag} Bot-check page via Oxylabs for ${url.slice(0, 80)}`);
       bump(scope, "failed");
-      return { kind: "fail", reason: "blocked", status: inner };
+      return { kind: "fail", reason: "blocked", status: inner, freshSessionMayHelp: true };
     }
     bump(scope, "ok");
     return { kind: "ok", content, status: inner };
@@ -607,6 +609,16 @@ export async function oxylabsFetchDetailed(
   let last: Attempt = { kind: "fail", reason: "network" };
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     last = await attemptOxylabs(targetUrl, scope, opts, sessionId);
+    // An empty or bot-check page is often one bad exit IP: try once more right
+    // away on a new session (seen on Zillow home pages, 2026-12-18). A status
+    // block (403/613) is not retried here, so a site that always blocks
+    // doesn't cost double.
+    if (last.kind === "fail" && last.freshSessionMayHelp && options.freshRetry !== false) {
+      const fresh = `${scope}_${Date.now()}_${Math.floor(Math.random() * 9_999)}`;
+      logger.info(`[${scope}] ${last.reason} — one retry on a new session`);
+      last = await attemptOxylabs(targetUrl, scope, opts, sessionId ? fresh : undefined);
+      if (last.kind === "ok" && sessionId) sessionId = fresh;
+    }
     if (last.kind === "ok") {
       // Never cache an error page (404, 410 …) that a caller chose to accept
       if (!last.status || last.status === 200) writeCache(targetUrl, opts, last.content);

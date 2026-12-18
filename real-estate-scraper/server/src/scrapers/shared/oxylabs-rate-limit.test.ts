@@ -100,16 +100,32 @@ async function test(name: string, fn: () => Promise<void> | void) {
     assert.equal(calls[0].payload.render, undefined);
   });
 
-  await test("short content is refused by default", async () => {
-    fake([ok("tiny")]);
+  await test("short content is refused by default, after one retry", async () => {
+    const calls = fake([ok("tiny"), ok("tiny")]);
     assert.equal((await oxylabsFetchDetailed("https://a.test/8", { loggerScope: "t" })).reason, "short-content");
+    assert.equal(calls.length, 2);
+  });
+
+  await test("an empty page gets one retry on a new session, which can succeed", async () => {
+    const calls = fake([ok(""), ok(PAGE)]);
+    const r = await oxylabsFetchDetailed("https://a.test/8b", { loggerScope: "t", sessionId: "s1" });
+    assert.equal(r.content, PAGE);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].payload.session_id, "s1");
+    assert.notEqual(calls[1].payload.session_id, "s1");
+  });
+
+  await test("freshRetry:false keeps a single request", async () => {
+    const calls = fake([ok("tiny")]);
+    await oxylabsFetchDetailed("https://a.test/8c", { loggerScope: "t", freshRetry: false });
+    assert.equal(calls.length, 1);
   });
 
   await test("a bot-check page counts as blocked", async () => {
     const captcha = `<html><head><title>Just a moment...</title></head><body>${"y".repeat(6_000)}</body></html>`;
     assert.ok(looksBlocked(captcha));
     assert.ok(!looksBlocked(PAGE));
-    fake([ok(captcha)]);
+    fake([ok(captcha), ok(captcha)]);
     assert.equal((await oxylabsFetchDetailed("https://a.test/9", { loggerScope: "t" })).reason, "blocked");
   });
 
