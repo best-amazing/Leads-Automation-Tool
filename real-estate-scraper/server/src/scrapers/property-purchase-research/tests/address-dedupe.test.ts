@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { dedupKey } from "../filters/address-dedupe";
 import { STATE_ZIP_PREFIXES, TARGET_STATES, sameStreetAddress } from "../core/adu-keywords";
-import { ADU_ZILLOW_MARKETS } from "../core/adu-markets";
 import {
   ADU_CRAIGSLIST_MARKETS,
   ADU_REDFIN_MARKETS,
