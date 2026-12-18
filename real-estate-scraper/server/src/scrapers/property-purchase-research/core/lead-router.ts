@@ -63,8 +63,9 @@ async function routeCreative(
   const matches = creativeMatches(listing);
   if (!matches.length) return false;
   if (!passesTargetStateGate(listing) || !validateLeadZip(listing)) return false;
-  let failure = creativeCriteriaFailure(listing);
-  if (!failure && !listing.schoolRating) {
+  // The rating is looked up below, so it may still be missing here
+  let failure = creativeCriteriaFailure(listing, { requireSchool: false });
+  if (!failure) {
     await ensureRedfinSchool(listing, tag);
     // Zillow pages no longer carry schools: find the home on Redfin by address
     if (!listing.schoolRating && process.env.ADU_REDFIN_SCHOOLS !== "false") {

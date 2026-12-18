@@ -50,7 +50,7 @@ export const CREATIVE_KEYWORDS: Array<[string, RegExp]> = [
   ["take over loan", /\btake over (?:the |their |my |existing )?(?:loan|mortgage)\b/i],
   ["take over payments", /\btake over (?:the |their |my )?(?:monthly )?payments\b/i],
   ["existing financing", /\bexisting (?:financing|loan|mortgage) (?:in place|to (?:be )?(?:assume|take over|stay))\b|\bexisting financing\b/i],
-  ["subject to", /\bsub[- ]?to\b|\bsub ?2\b|\bsubject[- ]to (?:deal|the existing|existing|the current|current|the underlying|underlying)\b|\bsubject-to\b/i],
+  ["subject to", /\bsub[- ]?to\b|\bsub ?2\b|\bsubject[- ]to (?:deal|(?:the )?(?:existing|current|underlying) (?:loans?|mortgages?|financing|notes?|liens?|debt))\b|\bsubject-to\b/i],
   ["little to no equity", /\blittle (?:to|or) no equity\b/i],
   ["behind on payments", /\bbehind on (?:the |their |his |her )?(?:payments|mortgage|loan)\b/i],
   ["motivated seller", /\bmotivated (?:seller|owner)s?\b/i],
@@ -197,12 +197,20 @@ export interface CreativeCheckOptions {
    * the listing gets its detail fetch. true (the default) for the final check.
    */
   requireKnown?: boolean;
+  /**
+   * A high school rating must be known (and 3+). Defaults to requireKnown;
+   * the router passes false before it has looked the rating up.
+   */
+  requireSchool?: boolean;
 }
+
+/** "5-door", "12 doors", "five-door": a rental package of 3+ units. */
+const DOORS_3PLUS_RE = /\b(?:[3-9]|\d{2,}|three|four|five|six|seven|eight|nine|ten)[- ]?doors?\b(?! ?(?:fridge|refrigerator|garage|closet))/i;
 
 /** First reason a lead fails List #5's property rules, or null. */
 export function creativeCriteriaFailure(
   l: AduResearchListing,
-  { requireKnown = true }: CreativeCheckOptions = {},
+  { requireKnown = true, requireSchool = requireKnown }: CreativeCheckOptions = {},
 ): string | null {
   if (known(l.units) && l.units > 2) return `${l.units} units`;
   const typeLabel = String(l.homeType ?? (l as any).propertyType ?? "");
@@ -211,6 +219,7 @@ export function creativeCriteriaFailure(
   if (MULTI_3PLUS_RE.test(headline)) return "3+ units";
   if (EXCLUDED_TYPE_RE.test(headline)) return "property type";
   if (/\b(?:tri-?plex|four-?plex|quad-?plex)\b/i.test(l.description ?? "")) return "3+ units";
+  if (DOORS_3PLUS_RE.test(`${headline} ${l.description ?? ""}`)) return "3+ units";
 
   const beds = creativeBeds(l);
   const baths = creativeBaths(l);
@@ -220,6 +229,7 @@ export function creativeCriteriaFailure(
   const rating = parseFloat(String(l.schoolRating ?? ""));
   if (Number.isFinite(rating) && rating > 0 && rating < MIN_HIGH_SCHOOL_RATING)
     return `high school rating < ${MIN_HIGH_SCHOOL_RATING} (${l.schoolRating})`;
+  if (requireSchool && !(Number.isFinite(rating) && rating > 0)) return "high school rating unknown";
   return null;
 }
 

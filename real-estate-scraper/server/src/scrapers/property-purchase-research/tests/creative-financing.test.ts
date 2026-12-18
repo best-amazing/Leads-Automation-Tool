@@ -41,6 +41,8 @@ const cases: Array<[string, string[]]> = [
   ["Seller financing not available", []],
   ["No rent to own, no land contract", []],
   ["Sale is subject to inspection and appraisal", []],
+  ["Sold as-is, subject to the existing tenancy.", []],
+  ["Buy it subject to the existing mortgage", ["subject to"]],
   ["Eligible for down payment assistance programs", []],
   ["Bring your down payment and your lender", []],
   // 1304 W 73rd St (12/18): a bank loan, not seller terms
@@ -64,7 +66,7 @@ assert.deepEqual(bedsBathsFromText("5bd/2.5ba"), { beds: 5, baths: 2.5 });
 assert.deepEqual(bedsBathsFromText("four bedrooms and two full baths"), { beds: 4, baths: 2 });
 
 // ── Property rules ──────────────────────────────────────────────────────────
-const base = { url: "u", source: "zillow-adu", address: "1 Main St, Columbus, OH, 43201", zip: "43201", bedrooms: 4, bathrooms: 2 };
+const base = { url: "u", source: "zillow-adu", address: "1 Main St, Columbus, OH, 43201", zip: "43201", bedrooms: 4, bathrooms: 2, schoolRating: "5/10" };
 const fail = (l: object, opts?: object) => creativeCriteriaFailure(l as any, opts as any);
 assert.equal(fail(base), null, "4/2 SFR passes");
 assert.equal(fail({ ...base, yearBuilt: 1890, price: 900_000 }), null, "any year, any price");
@@ -78,6 +80,12 @@ assert.equal(fail({ ...base, title: "Triplex for sale" }), "3+ units");
 assert.equal(fail({ ...base, homeType: "CONDO" }), "property type (CONDO)");
 assert.equal(fail({ ...base, schoolRating: "2/10" }), "high school rating < 3 (2/10)");
 assert.equal(fail({ ...base, schoolRating: "3/10" }), null);
+assert.equal(fail({ ...base, schoolRating: undefined }), "high school rating unknown");
+assert.equal(fail({ ...base, schoolRating: undefined }, { requireSchool: false }), null, "before the school lookup");
+assert.equal(fail({ ...base, schoolRating: undefined }, { requireKnown: false }), null, "before the description");
+assert.equal(fail({ ...base, description: "Owner may carry on this 5-door single-parcel portfolio" }), "3+ units");
+assert.equal(fail({ ...base, description: "Stainless 2-door fridge and a 3 door garage" }), null);
+assert.equal(fail({ ...base, description: "Great house with a 4 door refrigerator" }), null);
 assert.equal(fail({ ...base, units: 2, bedrooms: 2, totalBedrooms: 4 }), null, "duplex counts both units' beds");
 
 assert.equal(creativePropertyType({ ...base, title: "Duplex" } as any), "Duplex (2 units)");
