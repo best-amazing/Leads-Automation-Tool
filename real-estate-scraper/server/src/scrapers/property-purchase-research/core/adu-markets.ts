@@ -97,7 +97,17 @@ export const ADU_ZILLOW_MARKETS: Array<{
   /** Statewide second-sheet search (see ZILLOW_STRICT_STATES). */
   strictPass?: boolean;
 }> = byStatePriority(
+  // Within a state the city searches (Tool 1 and Tool 2) come before the
+  // statewide Tool 2 searches: the sort keeps this order for equal states.
   [
+    ...ZILLOW_CITIES.flatMap((city) =>
+      ZILLOW_PRICE_BANDS.map(([priceMin, priceMax]) => ({
+        name: `${city.name} - Active ${formatK(priceMin)}–${formatK(priceMax)}`,
+        baseUrl: `https://www.zillow.com/${city.slug}/`,
+        listingType: "active" as const,
+        searchFilters: { priceMin, priceMax, bedsMin: 3, bathsMin: 2 },
+      })),
+    ),
     ...ZILLOW_STRICT_STATES.flatMap((state) =>
       ZILLOW_STRICT_PRICE_BANDS.map(([priceMin, priceMax]) => ({
         name: `Statewide, ${state} - Strict ${formatK(priceMin)}–${formatK(priceMax)}`,
@@ -110,14 +120,6 @@ export const ADU_ZILLOW_MARKETS: Array<{
           bathsMin: STRICT_CRITERIA.minBaths,
         },
         strictPass: true,
-      })),
-    ),
-    ...ZILLOW_CITIES.flatMap((city) =>
-      ZILLOW_PRICE_BANDS.map(([priceMin, priceMax]) => ({
-        name: `${city.name} - Active ${formatK(priceMin)}–${formatK(priceMax)}`,
-        baseUrl: `https://www.zillow.com/${city.slug}/`,
-        listingType: "active" as const,
-        searchFilters: { priceMin, priceMax, bedsMin: 3, bathsMin: 2 },
       })),
     ),
   ],

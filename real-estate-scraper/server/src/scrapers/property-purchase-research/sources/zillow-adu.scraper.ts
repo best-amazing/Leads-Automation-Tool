@@ -182,20 +182,20 @@ export class ZillowAduScraper extends ZillowScraper {
         firstPage.totalPages ?? zillowCfg.maxPagesPerMarket,
       );
 
-      // First sweep of a market: reverse pagination (oldest first) to backfill
-      // the whole inventory across batches. Once a sweep has reached page 1,
-      // later runs walk newest first (results are sorted by days on Zillow)
-      // and stop at the first page with nothing new, so a run only pays for
-      // the new pages. A full sweep is repeated every ZILLOW_RESWEEP_DAYS.
+      // Results are sorted by days on Zillow, so pages are always read newest
+      // first, and a market stops at the first page holding a listing older
+      // than ZILLOW_LOOKBACK_DAYS: every later page is older still, and those
+      // listings would only be skipped. (Reading oldest first used to pay for
+      // up to 20 pages of such listings per search.) Once a market has been
+      // read to that point, later runs also stop at the first page with
+      // nothing new; that full read is repeated every ZILLOW_RESWEEP_DAYS.
       const sweepKey = `${this.sourceName}:swept:${market.name}`;
       const resweepMs = Number(process.env.ZILLOW_RESWEEP_DAYS ?? 7) * 24 * 60 * 60 * 1000;
       const sweep = await getLastBackfillStatus(sweepKey);
       const swept = sweep.processedCount === 1 && !!sweep.lastRunAt && Date.now() - sweep.lastRunAt.getTime() < resweepMs;
-      const order = swept
-        ? Array.from({ length: lastPage }, (_, i) => i + 1)
-        : Array.from({ length: lastPage }, (_, i) => lastPage - i);
-      if (swept) logger.info(`[${this.sourceName}] ${market.name}: already swept — newest pages only`);
-      let reachedPage1 = false;
+      const order = Array.from({ length: lastPage }, (_, i) => i + 1);
+      if (swept) logger.info(`[${this.sourceName}] ${market.name}: already swept — new pages only`);
+      let reachedEnd = false;
 
       for (const page of order) {
         if (stopPaging) break;
@@ -370,7 +370,15 @@ export class ZillowAduScraper extends ZillowScraper {
           );
         }
 
-        if (page === 1 && processedThisBatch < BACKFILL_BATCH_SIZE) reachedPage1 = true;
+        const pastLookback = pageListings.some((l) => {
+          const d = l.daysOnMarket ?? l.daysOnZillow;
+          return typeof d === "number" && d > ZILLOW_LOOKBACK_DAYS;
+        });
+        if (processedThisBatch < BACKFILL_BATCH_SIZE && (pastLookback || stopPaging || page === lastPage)) reachedEnd = true;
+        if (pastLookback) {
+          logger.info(`[${this.sourceName}] ${market.name} page ${page}: past the ${ZILLOW_LOOKBACK_DAYS}-day limit — stopping this market`);
+          break;
+        }
         if (swept && pageListings.length > 0 && processedThisBatch === processedBeforePage) {
           logger.info(`[${this.sourceName}] ${market.name} page ${page}: nothing new — stopping this market`);
           break;
@@ -378,7 +386,7 @@ export class ZillowAduScraper extends ZillowScraper {
 
         await sleep(jitter(BETWEEN_PAGE_MS));
       }
-      if (!swept && reachedPage1) {
+      if (!swept && reachedEnd) {
         await saveBackfillStatus(sweepKey, 1).catch(() => {});
         logger.info(`[${this.sourceName}] ${market.name}: full sweep done — next runs read the newest pages only`);
       }

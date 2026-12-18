@@ -71,7 +71,7 @@ export interface LookupOptions {
 //     state tokens — that's usually a county name like "Franklin"
 //   • Join remaining parts, replace whitespace with hyphens, strip unsafe chars
 
-function formatAddressToSlug(raw: string): string {
+export function formatAddressToSlug(raw: string): string {
   // ── 1. Split into coarse parts on comma boundaries ────────────────────────
   const commaParts = raw.split(",").map(s => s.trim()).filter(Boolean);
   logger.debug(`[zillow-enricher] formatAddressToSlug input: "${raw}"`);

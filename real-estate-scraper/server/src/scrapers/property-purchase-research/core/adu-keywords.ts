@@ -180,3 +180,13 @@ export function zipMatch(address: string | undefined | null): [string] | null {
   const all = address.match(/\b\d{5}\b/g);
   return all && all.length ? [all[all.length - 1]] : null;
 }
+
+/** Same house number and street name ("123 N Main St" ~ "123 North Main Street"). */
+export function sameStreetAddress(a: string, b: string): boolean {
+  const DIRS = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw', 'north', 'south', 'east', 'west']);
+  const words = (s: string) => s.toLowerCase().split(',')[0].replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
+  const [na, ...ra] = words(a);
+  const [nb, ...rb] = words(b);
+  const name = (r: string[]) => r.find((t) => !DIRS.has(t));
+  return !!na && /^\d/.test(na) && na === nb && !!name(ra) && name(ra) === name(rb);
+}

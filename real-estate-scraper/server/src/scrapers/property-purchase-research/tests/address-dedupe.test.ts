@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { dedupKey } from "../filters/address-dedupe";
-import { STATE_ZIP_PREFIXES, TARGET_STATES } from "../core/adu-keywords";
+import { STATE_ZIP_PREFIXES, TARGET_STATES, sameStreetAddress } from "../core/adu-keywords";
+import { ADU_ZILLOW_MARKETS } from "../core/adu-markets";
 import {
   ADU_CRAIGSLIST_MARKETS,
   ADU_REDFIN_MARKETS,
@@ -238,5 +239,17 @@ const keywordOrStrictCases: Array<[string, Record<string, unknown>, boolean]> = 
 for (const [label, listing, expected] of keywordOrStrictCases) {
   assert.equal(passesKeywordOrStrictFilter(listing as any), expected, `keyword-or-strict: ${label}`);
 }
+
+// Redfin listing ↔ Zillow page: same house number and street
+assert.equal(sameStreetAddress("123 N Main St, Columbus, OH 43201", "123 North Main Street, Columbus, OH 43201"), true);
+assert.equal(sameStreetAddress("123 Main St, Columbus, OH", "125 Main St, Columbus, OH"), false);
+assert.equal(sameStreetAddress("123 Main St, Columbus, OH", "123 Oak St, Columbus, OH"), false);
+assert.equal(sameStreetAddress("Main St, Columbus, OH", "Main St, Columbus, OH"), false, "no house number");
+
+// Zillow markets: within the first state, city searches come before statewide
+const firstState = ADU_ZILLOW_MARKETS[0]?.name.match(/,\s*([A-Z]{2})\b/)?.[1];
+const sameState = ADU_ZILLOW_MARKETS.filter((m) => m.name.match(/,\s*([A-Z]{2})\b/)?.[1] === firstState);
+const firstStatewide = sameState.findIndex((m) => m.strictPass);
+assert.ok(firstStatewide === -1 || sameState.slice(firstStatewide).every((m) => m.strictPass), "statewide searches after the cities");
 
 console.log("address dedupe checks passed");

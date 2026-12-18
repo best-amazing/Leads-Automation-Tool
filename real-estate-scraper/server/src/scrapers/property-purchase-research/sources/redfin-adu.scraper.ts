@@ -4,9 +4,19 @@ import { ScraperOptions } from "../../base.scraper";
 import { AduResearchListing } from "../core/adu-research.parser";
 import {
   passesLocationFilter,
-  passesKeywordOrStrictFilter,
   passesPropertyCriteria,
+  strictCriteriaFailure,
 } from "../filters/adu-research.scraper";
+import { countStat, todayCount } from "../../../utils/daily-stats";
+
+// Redfin's listing pages are blocked, so its search data has no description:
+// no ADU keyword (Tool 1) or creative-financing phrase (List #5) can be seen.
+// Up to REDFIN_ZILLOW_LOOKUPS_PER_DAY listings a day (default 100; 0 = off),
+// newest first, are queued with needsDescription: the worker reads the same
+// home's Zillow page by address (about 1–2 Oxylabs requests each). Past that
+// number only listings that qualify on search data alone (a keyword in the
+// title, or Tool 2's rules) are queued, as before.
+const LOOKUP_METRIC = "zillow_lookups_queued";
 import { logger } from "../../../utils/logger";
 import { findAduKeyword, zipMatch } from "../core/adu-keywords";
 import { ADU_REDFIN_MARKETS } from "../core/adu-markets";
@@ -78,26 +88,38 @@ export class RedfinAduScraper extends RedfinScraper {
         (b.daysOnMarket ?? Number.MAX_SAFE_INTEGER),
     );
 
-    const filtered = aduListings.filter(
-      (l) =>
-        passesLocationFilter(l) &&
-        passesKeywordOrStrictFilter(l) &&
-        passesPropertyCriteria(l),
-    );
+    const perDay = Number(process.env.REDFIN_ZILLOW_LOOKUPS_PER_DAY ?? 100);
+    let room = perDay > 0 ? Math.max(0, perDay - (await todayCount(this.sourceName, LOOKUP_METRIC))) : 0;
+    const jobs: Array<{ listing: AduResearchListing; needsDescription: boolean }> = [];
+    let dropped = 0;
+    for (const l of aduListings) {
+      // aduListings is sorted newest first
+      if (!passesLocationFilter(l) || !passesPropertyCriteria(l)) continue;
+      if (room > 0) {
+        jobs.push({ listing: l, needsDescription: true });
+        room--;
+      } else if (l.matchedKeyword || strictCriteriaFailure(l) === null) {
+        jobs.push({ listing: l, needsDescription: false });
+      } else {
+        dropped++;
+      }
+    }
+    const lookups = jobs.filter((j) => j.needsDescription).length;
 
     logger.info(
-      `[${this.sourceName}] ✓ ${filtered.length} listings passed ADU filters (out of ${aduListings.length} total)`,
+      `[${this.sourceName}] ✓ ${jobs.length} queued (${lookups} with a Zillow description lookup) out of ${aduListings.length}; ${dropped} dropped (no lookups left today)`,
     );
 
-    if (filtered.length > 0) {
+    if (jobs.length > 0) {
       await descriptionQueue.addBulk(
-        filtered.map((item) => ({
+        jobs.map(({ listing, needsDescription }) => ({
           name: 'fetch-description',
-          data: { source: this.sourceName, listing: item },
+          data: { source: this.sourceName, listing, needsDescription },
         })),
       );
+      countStat(this.sourceName, LOOKUP_METRIC, lookups);
     }
 
-    return filtered;
+    return jobs.map((j) => j.listing);
   }
 }

@@ -31,7 +31,7 @@ import { logger } from "../../../utils/logger";
 import { descriptionQueue } from "../../../utils/queue";
 import { filterUnseenIds, markSeenIds } from "../../../utils/backfill-store";
 import { isDailyCapReachedCached, isSheetTargetConfigured } from "../../../utils/google-sheets";
-import { countStat, flushStats, readStats, statsDay } from "../../../utils/daily-stats";
+import { countStat, todayCount } from "../../../utils/daily-stats";
 import { oxylabsFetch } from "../../shared/oxylabs";
 import { extractNextData } from "../../zillow/zillow.scraper";
 import { parseZillowResults } from "../../zillow/zillow.parser";
@@ -51,13 +51,6 @@ export const ZILLOW_CREATIVE_KEYWORDS = (
 
 /** BullMQ priority of these jobs: jobs with none (Tool 1/Tool 2) go first. */
 export const CREATIVE_JOB_PRIORITY = 10;
-
-/** Detail checks this source has queued today (from the daily counts). */
-async function queuedToday(source: string): Promise<number> {
-  await flushStats();
-  const rows = await readStats(statsDay());
-  return rows.find((r) => r.source === source && r.metric === "queued")?.count ?? 0;
-}
 
 /** Zillow search URL: a state, a remarks phrase, 4+ beds, 2+ baths, newest first. */
 export function zillowKeywordSearchUrl(state: string, phrase: string, page = 1): string {
@@ -95,7 +88,7 @@ export class ZillowCreativeScraper {
       return [];
     }
     const dailyJobs = Number(process.env.ZILLOW_CREATIVE_DAILY_JOBS ?? 150);
-    const room = dailyJobs > 0 ? dailyJobs - (await queuedToday(this.sourceName)) : Infinity;
+    const room = dailyJobs > 0 ? dailyJobs - (await todayCount(this.sourceName, "queued")) : Infinity;
     if (room <= 0) {
       logger.info(`[${this.sourceName}] ${dailyJobs} detail checks already queued today: no search this run`);
       return [];

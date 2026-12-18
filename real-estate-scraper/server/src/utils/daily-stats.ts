@@ -83,6 +83,13 @@ export async function readStats(day: string): Promise<DailyCount[]> {
   });
 }
 
+/** Today's count for one (source, metric), including counts not yet saved. */
+export async function todayCount(source: string, metric: string): Promise<number> {
+  await flushStats();
+  const rows = await prisma.pipelineDailyCount.findMany({ where: { day: statsDay(), source, metric }, select: { count: true } });
+  return rows.reduce((n, r) => n + r.count, 0);
+}
+
 // On a normal exit (scripts such as the deals runs): save what is pending, then
 // close the database connection, which would otherwise keep the process alive.
 // Long-running processes never reach this; their 30-second flush covers them.

@@ -9,7 +9,7 @@ import {
   oxylabsFetch,
   extractNextData,
 } from '../../zillow/zillow.scraper';
-import { findAduKeyword } from '../core/adu-keywords';
+import { findAduKeyword, sameStreetAddress } from '../core/adu-keywords';
 import { CRAIGSLIST_REAL_ESTATE_CATEGORIES, parseCraigslistDetailPage } from '../../craigslist/craigslist.parser';
 import { ColdwellBankerAduScraper } from '../sources/coldwellbanker-adu.scraper';
 import { extractLid } from '../../coldwellbanker/coldwellbanker.scraper';
@@ -20,6 +20,7 @@ import { isDailyCapReachedCached, queueAduSheetWrite } from '../../../utils/goog
 import { AduDedupeTracker } from '../core/adu-dedupe-tracker';
 import { routeLead } from '../core/lead-router';
 import { countStat } from '../../../utils/daily-stats';
+import { formatAddressToSlug } from '../../zillow/zillow.address.enricher';
 
 const tracker = new AduDedupeTracker();
 
@@ -68,6 +69,86 @@ async function handleMatch(listing: AduResearchListing) {
 /**
  * Zillow detail fetcher
  */
+/** What a Zillow property page tells us (empty when it isn't one). */
+export interface ZillowDetail {
+  description: string;
+  units?: number;
+  yearBuilt?: number;
+  schoolRating?: string;
+  status?: string;
+  lotSqft?: number;
+  hoaFee?: number;
+  homeType?: string;
+  agent: { agentName?: string; agentPhone?: string; agentEmail?: string };
+  /** "street, city, ST zip" of the property the page is for */
+  address?: string;
+}
+
+function parseZillowDetail(html: string): ZillowDetail {
+  let description = '';
+  let units: number | undefined;
+  let yearBuilt: number | undefined;
+  let schoolRating: string | undefined;
+  let status: string | undefined;
+  let lotSqft: number | undefined;
+  let hoaFee: number | undefined;
+  let homeType: string | undefined;
+  let address: string | undefined;
+  let agent: ZillowDetail['agent'] = {};
+  const json = extractNextData(html);
+  if (json) {
+    const props = json?.props?.pageProps;
+    description = props?.componentProps?.description ?? '';
+    // Always read the property cache: it carries yearBuilt (needed for the
+    // new-construction exclusion), status, lot size and schools even when
+    // the description came from componentProps.
+    const rawCache = props?.gdpClientCache ?? props?.componentProps?.gdpClientCache;
+    if (rawCache) {
+      try {
+        const cache = typeof rawCache === 'string' ? JSON.parse(rawCache) : rawCache;
+        for (const key of Object.keys(cache ?? {})) {
+          const propData = cache[key]?.property;
+          if (propData) {
+            if (!description && propData.description) description = propData.description;
+            const pa = propData.address;
+            if (pa?.streetAddress) address = `${pa.streetAddress}, ${pa.city ?? ''}, ${pa.state ?? ''} ${pa.zipcode ?? ''}`.trim();
+            // Zillow moved yearBuilt into resoFacts (seen 2026-12-18)
+            const yb = propData.yearBuilt ?? propData.resoFacts?.yearBuilt;
+            if (yb) yearBuilt = Number(yb);
+            const ai = propData.attributionInfo;
+            if (ai) {
+              agent = {
+                agentName: [ai.agentName, ai.brokerName && `(${String(ai.brokerName).trim()})`].filter(Boolean).join(" ") || undefined,
+                agentPhone: ai.agentPhoneNumber || ai.brokerPhoneNumber || undefined,
+                agentEmail: ai.agentEmail || undefined,
+              };
+            }
+            if (propData.homeStatus) status = propData.homeStatus;
+            if (propData.homeType) homeType = String(propData.homeType);
+            // Monthly HOA: numeric field, else resoFacts text like "$45 monthly"
+            const hoaRaw = propData.monthlyHoaFee ?? propData.resoFacts?.hoaFee ?? propData.resoFacts?.associationFee;
+            if (hoaRaw != null) {
+              const fee = typeof hoaRaw === 'number' ? hoaRaw : Number(String(hoaRaw).replace(/[^\d.]/g, ''));
+              if (Number.isFinite(fee)) hoaFee = fee;
+            }
+            if (propData.lotAreaValue) {
+              if (propData.lotAreaUnit === 'acres') lotSqft = Math.round(propData.lotAreaValue * 43560);
+              else lotSqft = Math.round(propData.lotAreaValue);
+            }
+            if (Array.isArray(propData.schools) && propData.schools.length > 0) {
+              const hs = propData.schools.find((s: any) => s.level === 'High');
+              if (hs && hs.rating) schoolRating = `${hs.rating}/10`;
+              else if (propData.schools[0].rating) schoolRating = `${propData.schools[0].rating}/10`;
+            }
+            break;
+          }
+        }
+      } catch {}
+    }
+  }
+  return { description, units, yearBuilt, schoolRating, status, lotSqft, hoaFee, homeType, agent, address };
+}
+
 async function processZillow(job: Job) {
   const { url, preFilter, sessionId } = job.data as { url: string; preFilter: AduResearchListing; sessionId: string };
   const sourceName = 'zillow-adu';
@@ -101,56 +182,8 @@ async function processZillow(job: Job) {
     }
 
     if (html) {
-      const json = extractNextData(html);
-      html = null; 
-      if (json) {
-        const props = json?.props?.pageProps;
-        description = props?.componentProps?.description ?? '';
-        // Always read the property cache: it carries yearBuilt (needed for the
-        // new-construction exclusion), status, lot size and schools even when
-        // the description came from componentProps.
-        const rawCache = props?.gdpClientCache ?? props?.componentProps?.gdpClientCache;
-        if (rawCache) {
-          try {
-            const cache = typeof rawCache === 'string' ? JSON.parse(rawCache) : rawCache;
-            for (const key of Object.keys(cache ?? {})) {
-              const propData = cache[key]?.property;
-              if (propData) {
-                if (!description && propData.description) description = propData.description;
-                // Zillow moved yearBuilt into resoFacts (seen 2026-12-18)
-                const yb = propData.yearBuilt ?? propData.resoFacts?.yearBuilt;
-                if (yb) yearBuilt = Number(yb);
-                const ai = propData.attributionInfo;
-                if (ai) {
-                  agent = {
-                    agentName: [ai.agentName, ai.brokerName && `(${String(ai.brokerName).trim()})`].filter(Boolean).join(" ") || undefined,
-                    agentPhone: ai.agentPhoneNumber || ai.brokerPhoneNumber || undefined,
-                    agentEmail: ai.agentEmail || undefined,
-                  };
-                }
-                if (propData.homeStatus) status = propData.homeStatus;
-                if (propData.homeType) homeType = String(propData.homeType);
-                // Monthly HOA: numeric field, else resoFacts text like "$45 monthly"
-                const hoaRaw = propData.monthlyHoaFee ?? propData.resoFacts?.hoaFee ?? propData.resoFacts?.associationFee;
-                if (hoaRaw != null) {
-                  const fee = typeof hoaRaw === 'number' ? hoaRaw : Number(String(hoaRaw).replace(/[^\d.]/g, ''));
-                  if (Number.isFinite(fee)) hoaFee = fee;
-                }
-                if (propData.lotAreaValue) {
-                  if (propData.lotAreaUnit === 'acres') lotSqft = Math.round(propData.lotAreaValue * 43560);
-                  else lotSqft = Math.round(propData.lotAreaValue);
-                }
-                if (Array.isArray(propData.schools) && propData.schools.length > 0) {
-                  const hs = propData.schools.find((s: any) => s.level === 'High');
-                  if (hs && hs.rating) schoolRating = `${hs.rating}/10`;
-                  else if (propData.schools[0].rating) schoolRating = `${propData.schools[0].rating}/10`;
-                }
-                break;
-              }
-            }
-          } catch {}
-        }
-      }
+      ({ description, units, yearBuilt, schoolRating, status, lotSqft, hoaFee, homeType, agent } = parseZillowDetail(html));
+      html = null;
     }
   } catch (err) {
     logger.warn(`[${sourceName}-worker] ${url}: ${err instanceof Error ? err.message : err}`);
@@ -181,6 +214,60 @@ async function processZillow(job: Job) {
   await handleMatch(enriched);
 }
 
+
+// ── Redfin, read through Zillow ─────────────────────────────────────────────
+// Redfin's own listing pages are blocked, so a Redfin listing comes with no
+// description. For one the Redfin search marked (needsDescription), the worker
+// opens the same home's Zillow page by address and reads the description,
+// year built, school and agent there, so Tool 1's ADU keywords and List #5's
+// phrases can be checked. The page must be for the same house number and
+// street; otherwise the listing goes on with Redfin's data alone (Tool 2).
+
+async function processRedfin(job: Job) {
+  const listing = job.data.listing as AduResearchListing;
+  if (!job.data.needsDescription || !listing.address) return handleMatch(listing);
+
+  const url = `https://www.zillow.com/homes/${formatAddressToSlug(listing.address)}_rb/`;
+  logger.info(`[redfin-adu-worker] Reading the Zillow page for ${listing.address}`);
+  let detail: ZillowDetail | null = null;
+  try {
+    const FETCH_TIMEOUT_MS = Number(process.env.ADU_FETCH_TIMEOUT_MS ?? 180_000);
+    const html = await Promise.race([
+      oxylabsFetch(url, `redfin_zillow_${job.id}_${job.attemptsMade}`),
+      new Promise<null>((_, reject) => setTimeout(() => reject(new Error(`[hang] Zillow page ${url} did not finish`)), FETCH_TIMEOUT_MS)),
+    ]);
+    if (!html) throw new Error(`no Zillow page for ${listing.address}`);
+    detail = parseZillowDetail(html);
+  } catch (err) {
+    // Retry while attempts remain; the last attempt goes on with Redfin's data
+    if (job.attemptsMade + 1 < (job.opts.attempts ?? 1)) throw err;
+    logger.warn(`[redfin-adu-worker] ${listing.address}: ${err instanceof Error ? err.message : err}`);
+  }
+
+  const found = !!detail?.address && sameStreetAddress(listing.address, detail.address);
+  countStat('redfin-adu', found ? 'zillow_found' : 'zillow_not_found');
+  let enriched: AduResearchListing = listing;
+  if (found && detail) {
+    enriched = {
+      ...listing,
+      description: detail.description || listing.description,
+      yearBuilt: listing.yearBuilt ?? detail.yearBuilt,
+      schoolRating: listing.schoolRating ?? detail.schoolRating,
+      lotSqft: listing.lotSqft ?? detail.lotSqft,
+      hoaFee: listing.hoaFee ?? detail.hoaFee,
+      homeType: listing.homeType ?? detail.homeType,
+      agentName: (listing as any).agentName ?? detail.agent.agentName,
+      agentPhone: (listing as any).agentPhone ?? detail.agent.agentPhone,
+      agentEmail: (listing as any).agentEmail ?? detail.agent.agentEmail,
+    } as AduResearchListing;
+  } else {
+    logger.info(`[redfin-adu-worker] No matching Zillow page for ${listing.address}: Redfin data only`);
+  }
+  const matchedKeyword = findAduKeyword([enriched.title, enriched.description, enriched.address].join(' ').toLowerCase());
+  enriched.matchedKeyword = matchedKeyword;
+  if (matchedKeyword) logger.info(`[redfin-adu-worker] ✓ MATCHED ADU KEYWORD: ${matchedKeyword}`);
+  await handleMatch(enriched);
+}
 
 async function processCraigslist(job: Job) {
   const { url, preFilter } = job.data as { url: string; preFilter: AduResearchListing };
@@ -316,8 +403,9 @@ export const worker = createDescriptionWorker(async (job, token) => {
     await processColdwellBanker(job);
   } else if (source === 'investorlift-adu') {
     await processInvestorLift(job);
+  } else if (source === 'redfin-adu') {
+    await processRedfin(job);
   } else if (
-    source === 'redfin-adu' ||
     source === 'creative-listing-adu' ||
     source === 'crexi-adu' ||
     source === 'propwire-adu' ||
