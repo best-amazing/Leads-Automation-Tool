@@ -42,7 +42,12 @@ export const DEAL_SHEET_HEADERS = [
   "≤ 86%",
   "Zillow HS Rating",
   "Zillow Status",
+  "Deed Transfer Date",
   "Link",
+  "Zillow Link",
+  "Redfin Link",
+  "Realtor Link",
+  "Propwire Link",
   "Notes",
 ] as const;
 
@@ -112,7 +117,12 @@ export function buildDealSheetRow(row: DealRow, dateAdded: string): (string | nu
     "≤ 86%": math.flagged ? "YES" : "",
     "Zillow HS Rating": parseNumber(row["Zillow HS Rating"]) ?? "",
     "Zillow Status": row["Zillow Status"] ?? "",
+    "Deed Transfer Date": row["Deed Transfer Date"] ?? "",
     Link: row.Link ?? row["Zillow Link"] ?? "",
+    "Zillow Link": row["Zillow Link"] ?? "",
+    "Redfin Link": row["Redfin Link"] ?? "",
+    "Realtor Link": row["Realtor Link"] ?? "",
+    "Propwire Link": row["Propwire Link"] ?? "",
     Notes: [row.Notes, row["Check Notes"]].filter(Boolean).join("; "),
   };
   return DEAL_SHEET_HEADERS.map((h) => values[h]);

@@ -8,6 +8,7 @@
 //   redfin.com   → "Redfin Est"    (Redfin Estimate)
 //   realtor.com  → "Realtor Est"   (the estimate Realtor.com marks as best)
 //   propwire.com → "Propwire Est"  (Propwire's estimated value; log in first)
+// and the home's page on that site in "Redfin Link" / "Realtor Link" / "Propwire Link".
 //
 // Like the Zillow checker it tries the address as written, then the duplex
 // forms ("798-800 X" → 798, 800; "#1/2" → #1, #2, Unit 1…). Only rows whose
@@ -48,13 +49,15 @@
     return;
   }
   const COLUMN = { redfin: "Redfin Est", realtor: "Realtor Est", propwire: "Propwire Est" }[SITE];
+  const LINK_COLUMN = { redfin: "Redfin Link", realtor: "Realtor Link", propwire: "Propwire Link" }[SITE];
 
   // ── Columns and parsing (copy of scripts/deals/deal-columns.ts) ───────────
   const COLUMNS = [
     "Source", "Address", "City", "State", "Zip", "Seller Name", "Seller Phone", "Seller Email",
     "Property Type", "Units", "Beds", "Baths", "Asking Price", "Agreed Price", "Seller ARV", "Link", "Notes",
     "Matched Address", "Zillow Link", "Zillow Status", "Zillow HS Rating", "Zillow Est",
-    "Redfin Est", "Realtor Est", "Propwire Est", "Check Result", "Check Notes",
+    "Redfin Est", "Realtor Est", "Propwire Est", "Redfin Link", "Realtor Link", "Propwire Link",
+    "Deed Transfer Date", "Check Result", "Check Notes",
   ];
   function parseDelimited(text) {
     const clean = text.replace(/^﻿/, "").replace(/^\s*\n/, "");
@@ -148,7 +151,7 @@
     const q = new URLSearchParams({ propertyId: String(info.propertyId ?? propertyId), accessLevel: "1", ...(info.listingId ? { listingId: String(info.listingId) } : {}) });
     const avm = (await getJson(`/stingray/api/home/details/avm?${q}`)).payload ?? {};
     const value = money(avm.predictedValue ?? avm.sectionPreviewText?.match(/\$[\d,]+/)?.[0]);
-    return { value, matched: `${row.name}, ${row.subName ?? ""}`, note: value ? "" : "no Redfin Estimate" };
+    return { value, url: `https://www.redfin.com${row.url}`, matched: `${row.name}, ${row.subName ?? ""}`, note: value ? "" : "no Redfin Estimate" };
   }
 
   // ── Realtor.com ───────────────────────────────────────────────────────────
@@ -189,6 +192,7 @@
     const value = money(best?.estimate);
     return {
       value,
+      url: `https://www.realtor.com/realestateandhomes-detail/M${hit.mpr_id}`,
       matched: `${a.line ?? ""}, ${a.city ?? ""}, ${a.state_code ?? ""} ${a.postal_code ?? ""}`,
       note: value ? "" : "no Realtor.com estimate",
     };
@@ -261,7 +265,8 @@
       return undefined;
     };
     const value = money(deep(p) ?? p.avm_value);
-    return { value, matched: `${hit.street ?? hit.address ?? ""}, ${hit.city ?? ""}, ${hit.state ?? ""} ${hit.zip ?? ""}`, note: value ? "" : "no Propwire estimate" };
+    const slug = String(hit.street ?? hit.address ?? "").trim().replace(/\s+/g, "-").replace(/[^a-zA-Z0-9-]/g, "");
+    return { value, url: `https://propwire.com/realestate/${slug}/${hit.id}/property-details`, matched: `${hit.street ?? hit.address ?? ""}, ${hit.city ?? ""}, ${hit.state ?? ""} ${hit.zip ?? ""}`, note: value ? "" : "no Propwire estimate" };
   }
 
   // ── Run ───────────────────────────────────────────────────────────────────
@@ -298,6 +303,7 @@
     }
     const note = !found ? `${SITE}: not found` : found.value ? "" : `${SITE}: ${found.note}`;
     if (found?.value) { r[COLUMN] = String(Math.round(found.value)); filled++; }
+    if (found?.url && !r[LINK_COLUMN]) r[LINK_COLUMN] = found.url;
     if (note) r["Check Notes"] = [r["Check Notes"], note].filter(Boolean).join("; ");
     out.log(
       `%c${T} ${i + 1}/${todo.length} ${address}: ${found?.value ? `$${found.value.toLocaleString()}` : note}`,

@@ -40,6 +40,10 @@ export const CHECK_COLUMNS = [
   "Redfin Est",
   "Realtor Est",
   "Propwire Est",
+  "Redfin Link",
+  "Realtor Link",
+  "Propwire Link",
+  "Deed Transfer Date",
   "Check Result",
   "Check Notes",
 ] as const;

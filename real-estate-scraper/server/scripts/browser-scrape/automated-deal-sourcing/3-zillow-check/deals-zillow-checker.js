@@ -202,7 +202,8 @@ Source,Address,City,State,Zip,Seller Name,Seller Phone,Seller Email,Property Typ
   ];
   const CHECK_COLUMNS = [
     "Matched Address", "Zillow Link", "Zillow Status", "Zillow HS Rating", "Zillow Est",
-    "Redfin Est", "Realtor Est", "Propwire Est", "Check Result", "Check Notes",
+    "Redfin Est", "Realtor Est", "Propwire Est", "Redfin Link", "Realtor Link", "Propwire Link",
+    "Deed Transfer Date", "Check Result", "Check Notes",
   ];
   const COLUMNS = [...CANDIDATE_COLUMNS, ...CHECK_COLUMNS];
 

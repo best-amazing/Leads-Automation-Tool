@@ -20,3 +20,18 @@ the tab are skipped.
 
 The importer is `scripts/deals/import-deals-csv.ts`, shared with the server
 pipeline.
+
+Each new deal gets its **Deed Transfer Date** from public records (ATTOM,
+then Ohio's parcel service; no Oxylabs). The **Zillow, Redfin, Realtor and
+Propwire Link** columns come from steps 3 and 4.
+
+To fill those columns on deals already on the tab (cells already filled are
+left alone):
+
+```
+npm run deals:import -- --backfill "C:/path/to/deals-checked.tsv" --dry-run
+npm run deals:import -- --backfill "C:/path/to/deals-checked.tsv"
+```
+
+The file is optional: without it, only the deed dates and Realtor links are
+looked up. With it, the links are taken from the rows whose address matches.

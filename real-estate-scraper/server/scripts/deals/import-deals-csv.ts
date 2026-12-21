@@ -7,6 +7,7 @@
 //   npm run deals:import -- "C:/Users/USER/Downloads/deals-checked.csv" --dry-run
 //   npm run deals:import -- "C:/Users/USER/Downloads/deals-checked.csv"
 //   npm run deals:import -- --init     # only set up the tab's header row
+//   npm run deals:import -- --backfill ["<checked file>"]   # fill deed dates and estimate links on deals already in the tab
 //
 // Each row is run through deal-rules.ts:
 //   qualified     → imported (unless already in the tab)
@@ -14,7 +15,8 @@
 //   rejected      → not imported; listed with the rules it breaks
 // Repairs are $50,000 on every deal; ARV, equity, All-In/ARV and the ≤ 86%
 // flag are worked out here. Rows with no seller phone or email are imported
-// marked "contact needed". After writing, the tab is re-sorted by highest
+// marked "contact needed". Each new deal gets its deed transfer date from
+// public records (ATTOM, then Ohio's parcel service). After writing, the tab is re-sorted by highest
 // equity, and the day's count against the target of 30 is printed
 // with the deals at ≤ 86%.
 //
@@ -35,8 +37,11 @@ import { qualifyDeal } from "./deal-rules";
 import { countStat, flushStats } from "../../src/utils/daily-stats";
 import { SERVER_ROOT } from "../../src/utils/server-root";
 import { prisma } from "../../src/db/client";
+import { fetchDeedRecord } from "../../src/scrapers/property-purchase-research/core/deed-data-resolver";
+import { realtorSuggest } from "../../src/scrapers/realtor/realtor.oxylabs";
 import {
   DEAL_SHEET_HEADERS,
+  DealSheetHeader,
   buildDealSheetRow,
   col,
   CONTACT_NEEDED,
@@ -95,9 +100,20 @@ async function readTab(sheets: sheets_v4.Sheets): Promise<TabState> {
   HEADER_ROW = found >= 0 ? found : 0;
   const header = values[HEADER_ROW];
   const rows = values.slice(HEADER_ROW + 1);
+  pendingInserts = [];
   if (header?.length) {
     const want = DEAL_SHEET_HEADERS.join("|");
-    const got = header.map((h) => String(h).trim()).join("|");
+    const old = header.map((h) => String(h).trim());
+    while (old.length && !old[old.length - 1]) old.pop();
+    const got = old.join("|");
+    const missing = got === want ? [] : newColumnsSince(old);
+    if (missing) {
+      // An older layout: columns added since are inserted on the next write.
+      // Until then the rows are read as if they were already there.
+      pendingInserts = missing;
+      const rows = values.slice(HEADER_ROW + 1).map((r) => DEAL_SHEET_HEADERS.map((h) => (old.includes(h) ? r[old.indexOf(h)] ?? "" : "")));
+      return { sheetId: tab.sheetId ?? undefined, columnCount: tab.gridProperties?.columnCount ?? undefined, rows };
+    }
     if (got !== want) {
       throw new Error(
         `The "${TAB}" tab's header row doesn't match the deals columns.\n  expected: ${DEAL_SHEET_HEADERS.join(", ")}\n  found:    ${header.join(", ")}\n` +
@@ -108,8 +124,52 @@ async function readTab(sheets: sheets_v4.Sheets): Promise<TabState> {
   return { sheetId: tab.sheetId ?? undefined, columnCount: tab.gridProperties?.columnCount ?? undefined, rows: header?.length ? rows : [] };
 }
 
+/** 0-based indexes (in DEAL_SHEET_HEADERS) of columns the tab doesn't have yet. */
+let pendingInserts: number[] = [];
+
+/**
+ * When the tab's header is an older layout (every column it has is in
+ * DEAL_SHEET_HEADERS, in the same order), the indexes of the columns added
+ * since. undefined when the header is something else.
+ */
+function newColumnsSince(old: string[]): number[] | undefined {
+  let j = 0;
+  const missing: number[] = [];
+  DEAL_SHEET_HEADERS.forEach((h, i) => {
+    if (old[j] === h) j++;
+    else missing.push(i);
+  });
+  return j === old.length && missing.length ? missing : undefined;
+}
+
+/** Inserts the columns added since the tab was set up, keeping every row's cells under the right header. */
+async function insertNewColumns(sheets: sheets_v4.Sheets, sheetId: number): Promise<void> {
+  if (!pendingInserts.length) return;
+  // Left to right, at their final positions: each insert accounts for the ones before it
+  const requests: sheets_v4.Schema$Request[] = pendingInserts.map((i) => ({
+    insertDimension: { range: { sheetId, dimension: "COLUMNS", startIndex: i, endIndex: i + 1 }, inheritFromBefore: false },
+  }));
+  for (const i of pendingInserts) {
+    requests.push({
+      updateCells: {
+        range: { sheetId, startRowIndex: HEADER_ROW, endRowIndex: HEADER_ROW + 1, startColumnIndex: i, endColumnIndex: i + 1 },
+        rows: [{ values: [{ userEnteredValue: { stringValue: DEAL_SHEET_HEADERS[i] }, userEnteredFormat: { textFormat: { bold: true } } }] }],
+        fields: "userEnteredValue,userEnteredFormat.textFormat.bold",
+      },
+    });
+  }
+  await sheets.spreadsheets.batchUpdate({ spreadsheetId: SPREADSHEET_ID!, requestBody: { requests } });
+  console.log(`Added the new column(s) to "${TAB}": ${pendingInserts.map((i) => DEAL_SHEET_HEADERS[i]).join(", ")}.`);
+  pendingInserts = [];
+}
+
 /** Creates the tab if needed and writes the header row, frozen, with money/percent/date formats. */
 async function ensureTab(sheets: sheets_v4.Sheets, state: TabState): Promise<number> {
+  if (state.sheetId !== undefined && pendingInserts.length) {
+    const added = pendingInserts.length;
+    await insertNewColumns(sheets, state.sheetId);
+    state.columnCount = (state.columnCount ?? 26) + added;
+  }
   let sheetId = state.sheetId;
   if (sheetId === undefined) {
     const res = await sheets.spreadsheets.batchUpdate({
@@ -172,6 +232,7 @@ function columnFormats(sheetId: number, startRowIndex: number): sheets_v4.Schema
   });
   return [
     format("Date Added", { type: "DATE", pattern: "yyyy-mm-dd" }),
+    format("Deed Transfer Date", { type: "DATE", pattern: "yyyy-mm-dd" }),
     format("All-In/ARV %", { type: "PERCENT", pattern: "0.0%" }),
     ...MONEY_COLUMNS.map((h) => format(h, { type: "CURRENCY", pattern: "$#,##0" })),
   ];
@@ -204,6 +265,97 @@ function keysOf(address: string, zip: string | undefined, link: string | undefin
 const money = (v: string | number | undefined) =>
   typeof v === "number" ? `$${Math.round(v).toLocaleString()}` : String(v ?? "");
 
+/** The last deed transfer date on public record (YYYY-MM-DD), or "" when none is found. */
+async function deedDate(address: string, r: (string | number)[]): Promise<string> {
+  try {
+    const rec = await fetchDeedRecord({
+      address,
+      city: String(r[col("City")] ?? "") || undefined,
+      state: String(r[col("State")] ?? "") || undefined,
+      zip: String(r[col("Zip")] ?? "") || undefined,
+    });
+    return rec.deedTransferDate ?? "";
+  } catch (err: any) {
+    console.warn(`  deed lookup failed for ${address}: ${err.message ?? err}`);
+    return "";
+  }
+}
+
+const LINK_COLUMNS = ["Zillow Link", "Redfin Link", "Realtor Link", "Propwire Link"] as const;
+
+/**
+ * Fills the deed transfer date and the estimate links on deals already in
+ * the tab, leaving every filled cell alone:
+ *   • links from a checked file (the lookup's output, or the browser
+ *     estimates script's), matched by address, when one is given
+ *   • the deed date from public records
+ *   • the Realtor.com link from Realtor's address search
+ *   npm run deals:import -- --backfill ["<deals-checked.csv>"] [--dry-run]
+ */
+async function backfill(file: string | undefined): Promise<void> {
+  if (!SPREADSHEET_ID) throw new Error("DEALS_SPREADSHEET_ID isn't set in .env");
+  const dryRun = process.argv.includes("--dry-run");
+  const auth = new google.auth.GoogleAuth({ keyFile: KEY_FILE, scopes: ["https://www.googleapis.com/auth/spreadsheets"] });
+  const sheets = google.sheets({ version: "v4", auth });
+  let state = await readTab(sheets);
+  if (state.sheetId === undefined) throw new Error(`The "${TAB}" tab doesn't exist`);
+  if (!dryRun && pendingInserts.length) {
+    await ensureTab(sheets, state);
+    state = await readTab(sheets);
+  }
+
+  // Checked rows by every key of their address (as found, and as matched on Zillow)
+  const byKey = new Map<string, DealRow>();
+  if (file) {
+    for (const row of readDealRows(fs.readFileSync(file, "utf8"))) {
+      const forms = [fullDealAddress(row), row["Matched Address"]].filter(Boolean) as string[];
+      for (const a of forms) for (const k of keysOf(a, undefined, row.Link || undefined)) if (!byKey.has(k)) byKey.set(k, row);
+    }
+    console.log(`${path.basename(file)}: ${byKey.size} address key(s) to match against`);
+  }
+
+  const updates: sheets_v4.Schema$ValueRange[] = [];
+  for (const [i, r] of state.rows.entries()) {
+    const address = String(r[col("Address")] ?? "");
+    if (!address) continue;
+    const rowNo = HEADER_ROW + 2 + i;
+    const filled: string[] = [];
+    const set = (h: DealSheetHeader, v: string | undefined) => {
+      if (!v || String(r[col(h)] ?? "").trim()) return;
+      r[col(h)] = v;
+      updates.push({ range: range(`${colLetter(col(h) + 1)}${rowNo}`), values: [[v]] });
+      filled.push(h);
+    };
+    const link = String(r[col("Link")] ?? "") || undefined;
+    const match = keysOf(address, String(r[col("Zip")] ?? ""), link).map((k) => byKey.get(k)).find(Boolean);
+    if (match) for (const h of LINK_COLUMNS) set(h, match[h]);
+    if (!String(r[col("Deed Transfer Date")] ?? "").trim()) set("Deed Transfer Date", await deedDate(address, r));
+    if (!String(r[col("Realtor Link")] ?? "").trim()) {
+      try {
+        const hit = await realtorSuggest(address);
+        if (hit?.mpr_id) set("Realtor Link", `https://www.realtor.com/realestateandhomes-detail/M${hit.mpr_id}`);
+      } catch (err: any) {
+        console.warn(`  Realtor search failed for ${address}: ${err.message ?? err}`);
+      }
+    }
+    const missing = ["Deed Transfer Date", ...LINK_COLUMNS].filter((h) => !String(r[col(h as DealSheetHeader)] ?? "").trim());
+    console.log(`row ${rowNo} ${address}: ${filled.length ? `filled ${filled.join(", ")}` : "nothing new"}${missing.length ? ` — still empty: ${missing.join(", ")}` : ""}`);
+  }
+
+  if (dryRun) {
+    console.log(`\nDRY RUN: ${updates.length} cell(s) would be written.`);
+    return;
+  }
+  if (updates.length) {
+    await sheets.spreadsheets.values.batchUpdate({
+      spreadsheetId: SPREADSHEET_ID,
+      requestBody: { valueInputOption: "USER_ENTERED", data: updates },
+    });
+  }
+  await sortTab(sheets, state.sheetId!);
+  console.log(`\n✓ Wrote ${updates.length} cell(s) on "${TAB}".`);
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const dryRun = args.includes("--dry-run");
@@ -227,6 +379,10 @@ async function main() {
     const day = summarizeDay((await readTab(google.sheets({ version: "v4", auth }))).rows, forDate);
     console.log(`${day.date}: ${day.qualifiedToday} of ${day.target} qualified deal(s) recorded today`);
     if (day.qualifiedToday >= day.target) process.exitCode = 3;
+    return;
+  }
+  if (args.includes("--backfill")) {
+    await backfill(args.find((a) => !a.startsWith("--")));
     return;
   }
   const file = args.find((a) => !a.startsWith("--"));
@@ -317,6 +473,10 @@ async function main() {
 
   // ── Write ────────────────────────────────────────────────────────────────
   if (!dryRun && sheets && toAdd.length) {
+    // Public-record deed date (ATTOM, then Ohio's parcel service): no Oxylabs
+    for (const r of toAdd) {
+      if (!r[col("Deed Transfer Date")]) r[col("Deed Transfer Date")] = await deedDate(String(r[col("Address")]), r);
+    }
     const sheetId = await ensureTab(sheets, tab);
     await sheets.spreadsheets.values.append({
       spreadsheetId: SPREADSHEET_ID,

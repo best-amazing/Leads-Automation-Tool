@@ -223,6 +223,7 @@ export async function lookupDeal(row: DealRow): Promise<DealRow> {
     try {
       const rf = await lookupRedfinEstimate(matched);
       if (rf.found) {
+        if (rf.url) r["Redfin Link"] = rf.url;
         if (rf.redfinEstimate) r["Redfin Est"] = String(rf.redfinEstimate);
         else notes.push("Redfin Estimate not available");
         const hs = highSchoolOf(rf.url ? await fetchRedfinSchools(rf.url) : []);
@@ -239,6 +240,7 @@ export async function lookupDeal(row: DealRow): Promise<DealRow> {
     // 3. Realtor.com estimate
     try {
       const rl = await lookupRealtorViaOxylabs(matched);
+      if (rl.url) r["Realtor Link"] = rl.url;
       if (rl.estimate) r["Realtor Est"] = String(rl.estimate);
       else notes.push(rl.found ? "Realtor estimate not available" : "not found on Realtor.com");
     } catch (err: any) {
@@ -250,6 +252,7 @@ export async function lookupDeal(row: DealRow): Promise<DealRow> {
     else {
       try {
         const pw = await lookupPropwireViaOxylabs(matched);
+        if (pw.found && pw.url) r["Propwire Link"] = pw.url;
         if (pw.estimate) r["Propwire Est"] = String(pw.estimate);
         else notes.push(pw.found ? "Propwire estimate not available" : pw.error === "session_expired" ? "Propwire session expired" : "not found on Propwire");
         if (pw.error === "session_expired") propwireOff = "session expired (run npm run session:propwire)";
@@ -278,7 +281,8 @@ export async function lookupDeal(row: DealRow): Promise<DealRow> {
 const LOOKUP_CACHE_MS = Number(process.env.DEALS_LOOKUP_CACHE_HOURS ?? 24) * 60 * 60 * 1000;
 const CHECK_KEYS = [
   "Matched Address", "Zillow Link", "Zillow Status", "Zillow HS Rating", "Zillow Est",
-  "Redfin Est", "Realtor Est", "Propwire Est", "Check Result", "Check Notes", "Baths", "Beds",
+  "Redfin Est", "Realtor Est", "Propwire Est", "Redfin Link", "Realtor Link", "Propwire Link",
+  "Check Result", "Check Notes", "Baths", "Beds",
 ] as const;
 const lookupKey = (r: DealRow) => {
   const a = fullAddress(r);
