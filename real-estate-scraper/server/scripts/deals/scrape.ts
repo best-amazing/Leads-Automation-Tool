@@ -35,7 +35,9 @@ import { todayEastern } from "./deal-sheet";
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { sheetKeys } = require("../sheets/console-sheet-keys");
 
-export const SOURCES: DealSource[] = [offermarket, craigslist, investorlift, biggerpockets, bpClassifieds, dealdepot, creativelisting];
+// OfferMarket runs last: it reads the most pages, so the faster sources
+// finish first even when a run is cut short.
+export const SOURCES: DealSource[] = [craigslist, investorlift, biggerpockets, bpClassifieds, dealdepot, creativelisting, offermarket];
 
 export function dealsDataDir(): string {
   const dir = path.resolve(__dirname, "../../data/deals");

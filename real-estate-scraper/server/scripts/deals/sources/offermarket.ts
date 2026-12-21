@@ -10,6 +10,12 @@
 //
 // OfferMarket hides the seller's phone and email (buyers message the seller on
 // the listing), so contact is filled only when the description gives it.
+//
+// Most of the directory links listings that are no longer live, so listings
+// rejected for a lasting reason (gone, not live, auction, rental, not
+// multi-unit, under 3 beds) are remembered in Postgres (BackfillSeenId,
+// source "deals-offermarket") and not fetched again. Price rejections are not
+// remembered: a price can drop. Without a database every listing is read.
 // ─────────────────────────────────────────────────────────────────────────────
 import { LIST_CACHE_TTL_MS, fetchPage } from "../oxylabs-client";
 import { DealRow } from "../deal-columns";
@@ -19,6 +25,33 @@ import {
 } from "./common";
 
 const BASE = "https://www.offermarket.us";
+const SEEN_SOURCE = "deals-offermarket";
+
+/** Reasons that won't change for a listing, so it need not be read again. */
+const LASTING_REJECTIONS = new Set(["listing gone", "not live", "auction", "rental", "not multi-unit", "under 3 beds"]);
+
+interface RejectedStore {
+  unseen(slugs: string[]): Promise<string[]>;
+  remember(slugs: string[]): Promise<void>;
+  close(): Promise<void>;
+}
+
+/** The DB-backed store of rejected listings, or undefined when there is no database. */
+async function openRejectedStore(): Promise<RejectedStore | undefined> {
+  if (!process.env.DATABASE_URL) return undefined;
+  try {
+    const { filterUnseenIds, markSeenIds } = await import("../../../src/utils/backfill-store");
+    const { prisma } = await import("../../../src/db/client");
+    return {
+      unseen: (slugs) => filterUnseenIds(SEEN_SOURCE, slugs),
+      remember: (slugs) => markSeenIds(SEEN_SOURCE, slugs),
+      close: () => prisma.$disconnect(),
+    };
+  } catch (err: any) {
+    console.warn(`[offermarket] rejected-listing store unavailable (${err.message}); reading every listing`);
+    return undefined;
+  }
+}
 
 export const offermarket: DealSource = {
   name: "offermarket",
@@ -44,71 +77,102 @@ export const offermarket: DealSource = {
     targets.sort((a, b) => a.group - b.group);
     console.log(`[offermarket] ${slugs.length} listings in the directory, ${targets.length} in the target markets`);
 
-    const rows: DealRow[] = [];
-    for (const [i, t] of targets.slice(0, opts.maxListings).entries()) {
-      if ((i + 1) % 50 === 0) console.log(`[offermarket] ${i + 1}/${Math.min(targets.length, opts.maxListings)} read, ${rows.length} kept`);
-      const link = `${BASE}/listings/${t.slug}`;
-      let d: any;
+    const store = await openRejectedStore();
+    let toRead = targets;
+    if (store) {
       try {
-        const page = await fetchPage(`${BASE}/_next/data/${buildId}/listings/${t.slug}.json`, fetchOpts);
-        if (page.statusCode === 404) { skip("listing gone"); continue; }
-        if (page.statusCode !== 200) { skip(`HTTP ${page.statusCode}`); continue; }
-        d = JSON.parse(page.html)?.pageProps?.staticPageData;
+        const unseen = new Set(await store.unseen(targets.map((t) => t.slug)));
+        toRead = targets.filter((t) => unseen.has(t.slug));
+        console.log(`[offermarket] ${targets.length - toRead.length} rejected on an earlier run, ${toRead.length} to read`);
       } catch (err: any) {
-        console.warn(`[offermarket] ${link}: ${err.message}`);
-        skip("failed to load");
-        continue;
-      } finally {
-        await pause(300, 700);
+        console.warn(`[offermarket] could not read rejected listings (${err.message}); reading every listing`);
       }
-      if (!d) { skip("no listing data"); continue; }
-      if (String(d.Live) !== "true") { skip("not live"); continue; }
-      if (String(d.Auction) === "true") { skip("auction"); continue; }
-      if (d.type_of_listing && /rent/i.test(String(d.type_of_listing))) { skip("rental"); continue; }
+    }
+    const rejected: string[] = [];
+    let current = "";
+    const skipListing = (reason: string) => {
+      skip(reason);
+      if (LASTING_REJECTIONS.has(reason)) rejected.push(current);
+    };
 
-      const description = htmlText(d.Description);
-      const type = String(d.PropertyType ?? "");
-      const units =
-        (num(d.Units) ?? 0) >= 2 ? num(d.Units)!
-        : /duplex/i.test(type) ? 2 : /triplex/i.test(type) ? 3 : /fourplex|quadplex/i.test(type) ? 4
-        : unitsOf(`${type} ${description.slice(0, 600)}`);
-      if (!units || /condo|townho|mobile|manufactured|land|lot\b/i.test(type)) { skip("not multi-unit"); continue; }
-      const price = num(d.ListPrice);
-      if (price == null || price >= MAX_ASKING_PRICE || price < MIN_PRICE) { skip("price out of range"); continue; }
-      const beds = num(d.Bedrooms);
-      if (beds != null && beds < MIN_TOTAL_BEDS) { skip("under 3 beds"); continue; }
-      const full = num(d.FullBaths), half = num(d.HalfBaths) ?? 0;
+    const rows: DealRow[] = [];
+    try {
+      for (const [i, t] of toRead.slice(0, opts.maxListings).entries()) {
+        current = t.slug;
+        if ((i + 1) % 50 === 0) console.log(`[offermarket] ${i + 1}/${Math.min(toRead.length, opts.maxListings)} read, ${rows.length} kept`);
+        const link = `${BASE}/listings/${t.slug}`;
+        let d: any;
+        try {
+          const page = await fetchPage(`${BASE}/_next/data/${buildId}/listings/${t.slug}.json`, fetchOpts);
+          if (page.statusCode === 404) { skipListing("listing gone"); continue; }
+          if (page.statusCode !== 200) { skipListing(`HTTP ${page.statusCode}`); continue; }
+          d = JSON.parse(page.html)?.pageProps?.staticPageData;
+        } catch (err: any) {
+          console.warn(`[offermarket] ${link}: ${err.message}`);
+          skipListing("failed to load");
+          continue;
+        } finally {
+          await pause(300, 700);
+        }
+        if (!d) { skipListing("no listing data"); continue; }
+        if (String(d.Live) !== "true") { skipListing("not live"); continue; }
+        if (String(d.Auction) === "true") { skipListing("auction"); continue; }
+        if (d.type_of_listing && /rent/i.test(String(d.type_of_listing))) { skipListing("rental"); continue; }
 
-      const a = splitAddress(d.Address);
-      const phone = phoneOf(description);
-      const email = emailOf(description, /@offermarket\.us$/i);
-      const notes = [
-        `OfferMarket listing ${d.id}${d.created_at ? `, listed ${String(d.created_at).slice(0, 10)}` : ""}`,
-        !a.street && "street address not given on the listing",
-        !phone && !email && "contact via OfferMarket (message the seller on the listing)",
-        num(d.EstimatedValue) && `OfferMarket estimate $${num(d.EstimatedValue)!.toLocaleString()}`,
-        d.Condition && d.Condition !== "null" && `condition: ${d.Condition}`,
-        type && `type: ${type}`,
-      ].filter(Boolean).join("; ");
+        const description = htmlText(d.Description);
+        const type = String(d.PropertyType ?? "");
+        const units =
+          (num(d.Units) ?? 0) >= 2 ? num(d.Units)!
+          : /duplex/i.test(type) ? 2 : /triplex/i.test(type) ? 3 : /fourplex|quadplex/i.test(type) ? 4
+          : unitsOf(`${type} ${description.slice(0, 600)}`);
+        if (!units || /condo|townho|mobile|manufactured|land|lot\b/i.test(type)) { skipListing("not multi-unit"); continue; }
+        const price = num(d.ListPrice);
+        if (price == null || price >= MAX_ASKING_PRICE || price < MIN_PRICE) { skipListing("price out of range"); continue; }
+        const beds = num(d.Bedrooms);
+        if (beds != null && beds < MIN_TOTAL_BEDS) { skipListing("under 3 beds"); continue; }
+        const full = num(d.FullBaths), half = num(d.HalfBaths) ?? 0;
 
-      rows.push({
-        Source: "OfferMarket",
-        Address: a.street,
-        City: a.city,
-        State: a.state,
-        Zip: a.zip,
-        "Seller Phone": phone,
-        "Seller Email": email,
-        "Property Type": typeOf(units),
-        Units: String(units),
-        Beds: beds != null ? String(beds) : "",
-        Baths: full != null ? String(full + half / 2) : "",
-        "Asking Price": String(price),
-        "Seller ARV": num(d.ARV) ? String(num(d.ARV)) : "",
-        Link: link,
-        Notes: notes,
-      });
-      console.log(`[offermarket]   ✓ ${d.Address} — $${price.toLocaleString()}, ${units} units`);
+        const a = splitAddress(d.Address);
+        const phone = phoneOf(description);
+        const email = emailOf(description, /@offermarket\.us$/i);
+        const notes = [
+          `OfferMarket listing ${d.id}${d.created_at ? `, listed ${String(d.created_at).slice(0, 10)}` : ""}`,
+          !a.street && "street address not given on the listing",
+          !phone && !email && "contact via OfferMarket (message the seller on the listing)",
+          num(d.EstimatedValue) && `OfferMarket estimate $${num(d.EstimatedValue)!.toLocaleString()}`,
+          d.Condition && d.Condition !== "null" && `condition: ${d.Condition}`,
+          type && `type: ${type}`,
+        ].filter(Boolean).join("; ");
+
+        rows.push({
+          Source: "OfferMarket",
+          Address: a.street,
+          City: a.city,
+          State: a.state,
+          Zip: a.zip,
+          "Seller Phone": phone,
+          "Seller Email": email,
+          "Property Type": typeOf(units),
+          Units: String(units),
+          Beds: beds != null ? String(beds) : "",
+          Baths: full != null ? String(full + half / 2) : "",
+          "Asking Price": String(price),
+          "Seller ARV": num(d.ARV) ? String(num(d.ARV)) : "",
+          Link: link,
+          Notes: notes,
+        });
+        console.log(`[offermarket]   ✓ ${d.Address} — $${price.toLocaleString()}, ${units} units`);
+      }
+    } finally {
+      if (store) {
+        try {
+          await store.remember(rejected);
+          if (rejected.length) console.log(`[offermarket] remembered ${rejected.length} rejected listing(s); later runs skip them`);
+        } catch (err: any) {
+          console.warn(`[offermarket] could not save rejected listings: ${err.message}`);
+        }
+        await store.close().catch(() => undefined);
+      }
     }
     return { rows, skipped };
   },
