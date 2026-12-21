@@ -2,7 +2,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Stage 2 on the server (tasks O2.1 and O2.2): the Zillow check and the
 // estimates for every candidate, through Oxylabs. Server version of
-// scripts/console/deals/deals-zillow-checker.js and deals-estimates.js.
+// scripts/browser-scrape/automated-deal-sourcing/3-zillow-check/deals-zillow-checker.js and deals-estimates.js.
 //
 //   npm run deals:lookup -- data/deals/candidates-2026-12-17.csv
 //   npm run deals:lookup -- <file> --out data/deals/checked.csv

@@ -3,7 +3,7 @@
 // Craigslist, Real Estate For Sale (task O3.3 / T4.3): multi-unit posts under
 // $300k in every target market, searching "wholesale", "off market",
 // "investor special" and "cash only" plus the multi-unit words that find most
-// duplexes. Server port of scripts/console/deals/deals-craigslist.js.
+// duplexes. Server port of scripts/browser-scrape/automated-deal-sourcing/2-scrape/deals-craigslist.js.
 //
 // Reads each area's search page (<area>.craigslist.org/search/rea), then each
 // post for the address, ZIP, beds, baths, date and any phone or email.

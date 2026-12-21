@@ -34,6 +34,7 @@ import { readDealRows, DealRow } from "./deal-columns";
 import { qualifyDeal } from "./deal-rules";
 import { countStat, flushStats } from "../../src/utils/daily-stats";
 import { SERVER_ROOT } from "../../src/utils/server-root";
+import { prisma } from "../../src/db/client";
 import {
   DEAL_SHEET_HEADERS,
   buildDealSheetRow,
@@ -135,13 +136,6 @@ async function ensureTab(sheets: sheets_v4.Sheets, state: TabState): Promise<num
       valueInputOption: "RAW",
       requestBody: { values: [[...DEAL_SHEET_HEADERS]] },
     });
-    const format = (header: string, numberFormat: sheets_v4.Schema$NumberFormat) => ({
-      repeatCell: {
-        range: { sheetId, startRowIndex: 1, startColumnIndex: col(header as any), endColumnIndex: col(header as any) + 1 },
-        cell: { userEnteredFormat: { numberFormat } },
-        fields: "userEnteredFormat.numberFormat",
-      },
-    });
     await sheets.spreadsheets.batchUpdate({
       spreadsheetId: SPREADSHEET_ID!,
       requestBody: {
@@ -154,9 +148,7 @@ async function ensureTab(sheets: sheets_v4.Sheets, state: TabState): Promise<num
               fields: "userEnteredFormat.textFormat.bold",
             },
           },
-          format("Date Added", { type: "DATE", pattern: "yyyy-mm-dd" }),
-          format("All-In/ARV %", { type: "PERCENT", pattern: "0.0%" }),
-          ...MONEY_COLUMNS.map((h) => format(h, { type: "CURRENCY", pattern: "$#,##0" })),
+          ...columnFormats(sheetId, 1),
         ],
       },
     });
@@ -165,12 +157,33 @@ async function ensureTab(sheets: sheets_v4.Sheets, state: TabState): Promise<num
   return sheetId;
 }
 
-/** Re-sorts the data rows by highest equity (the instructions' ranking). */
+/**
+ * Number formats for the data rows from startRowIndex (0-based) down: dates,
+ * the All-In/ARV percentage and money. Rows are written USER_ENTERED, so
+ * without these a date shows as its day number (46377) and money as 69900.
+ */
+function columnFormats(sheetId: number, startRowIndex: number): sheets_v4.Schema$Request[] {
+  const format = (header: string, numberFormat: sheets_v4.Schema$NumberFormat): sheets_v4.Schema$Request => ({
+    repeatCell: {
+      range: { sheetId, startRowIndex, startColumnIndex: col(header as any), endColumnIndex: col(header as any) + 1 },
+      cell: { userEnteredFormat: { numberFormat } },
+      fields: "userEnteredFormat.numberFormat",
+    },
+  });
+  return [
+    format("Date Added", { type: "DATE", pattern: "yyyy-mm-dd" }),
+    format("All-In/ARV %", { type: "PERCENT", pattern: "0.0%" }),
+    ...MONEY_COLUMNS.map((h) => format(h, { type: "CURRENCY", pattern: "$#,##0" })),
+  ];
+}
+
+/** Formats the data rows and re-sorts them by highest equity (the instructions' ranking). */
 async function sortTab(sheets: sheets_v4.Sheets, sheetId: number): Promise<void> {
   await sheets.spreadsheets.batchUpdate({
     spreadsheetId: SPREADSHEET_ID!,
     requestBody: {
       requests: [
+        ...columnFormats(sheetId, HEADER_ROW + 1),
         {
           sortRange: {
             range: { sheetId, startRowIndex: HEADER_ROW + 1, startColumnIndex: 0, endColumnIndex: DEAL_SHEET_HEADERS.length },
@@ -200,7 +213,8 @@ async function main() {
     const auth = new google.auth.GoogleAuth({ keyFile: KEY_FILE, scopes: ["https://www.googleapis.com/auth/spreadsheets"] });
     const sheets = google.sheets({ version: "v4", auth });
     const state = await readTab(sheets);
-    await ensureTab(sheets, state);
+    const sheetId = await ensureTab(sheets, state);
+    if (state.rows.length) await sortTab(sheets, sheetId);
     console.log(`"${TAB}" is ready: ${DEAL_SHEET_HEADERS.length} columns, ${state.rows.length} deal(s) recorded.`);
     return;
   }
@@ -335,7 +349,11 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(err?.message ?? err);
-  process.exit(1);
-});
+main()
+  // Saving the daily counts opens a database connection, which would keep the
+  // process alive after a write (and the deals cron waiting on it for ever)
+  .then(() => prisma.$disconnect())
+  .catch((err) => {
+    console.error(err?.message ?? err);
+    process.exit(1);
+  });

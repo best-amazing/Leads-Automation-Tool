@@ -7,7 +7,7 @@
 //   checked     — Stage 2 output: candidates + what Zillow / Redfin /
 //                 Realtor.com / Propwire returned
 //
-// The browser-console scripts (scripts/console/deals/) carry a copy of these
+// The browser-console scripts (scripts/browser-scrape/automated-deal-sourcing/) carry a copy of these
 // column names. Keep them in sync.
 // ─────────────────────────────────────────────────────────────────────────────
 

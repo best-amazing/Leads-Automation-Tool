@@ -49,6 +49,7 @@
     "backfill:deed-dates": "node --max-old-space-size=4096 -r ./polyfill-file.js -r ts-node/register src/scrapers/property-purchase-research/scripts/backfill-sheet-deed-dates.ts",
     "console:skiplists": "ts-node --transpile-only scripts/sheets/update-console-skiplists.ts",
     "console:import": "ts-node --transpile-only scripts/sheets/import-console-csv.ts",
+    "list5:import": "ts-node --transpile-only scripts/browser-scrape/list-5-creative-finance/3-import/import-list5.ts",
     "console:import:qualified": "ts-node --transpile-only scripts/sheets/import-qualified-json.ts",
     "postconsole:import": "npm run console:skiplists",
     "test:deals": "ts-node --transpile-only scripts/deals/deal-rules.test.ts",

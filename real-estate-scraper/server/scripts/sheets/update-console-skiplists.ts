@@ -4,9 +4,9 @@
 //
 //   npm run console:skiplists
 //
-// Scripts in console/tool2-under200k/ get Tab 2's listings, scripts in
-// console/tool1/ get Tool 1's, and scripts in console/deals/ get the off-market
-// deals already in the Team JED "Automated Deal Sourcing" tab. The list goes between the @skiplist-start / @skiplist-end markers;
+// Each sheet's browser scripts (scripts/browser-scrape/<sheet>/) get that
+// sheet's listings: Tool 1, Tool 2, List #5, and the off-market deals already
+// in the Team JED "Automated Deal Sourcing" tab. The list goes between the @skiplist-start / @skiplist-end markers;
 // run this before pasting a script so the list is current.
 import "dotenv/config";
 import * as fs from "fs";
@@ -22,7 +22,7 @@ const START = "// @skiplist-start";
 let dealsTitle = "";
 const END = "// @skiplist-end";
 
-async function tabKeys(sheets: any, target: "main" | "strict"): Promise<{ title: string; keys: string[]; rows: number }> {
+async function tabKeys(sheets: any, target: "main" | "strict" | "creative"): Promise<{ title: string; keys: string[]; rows: number }> {
   const tab = await resolveAduTab(sheets, target);
   const values: string[][] =
     (await sheets.spreadsheets.values.get({ spreadsheetId: tab.spreadsheetId, range: tabRange(tab.title, "A:Z") })).data.values ?? [];
@@ -44,10 +44,10 @@ async function tabKeys(sheets: any, target: "main" | "strict"): Promise<{ title:
   try {
     const dbRows = await prisma.aduDedupeKey.findMany({ select: { dedupKey: true } });
     for (const { dedupKey } of dbRows) {
-      const isStrict = dedupKey.startsWith("strict|");
-      if (target === "strict" && !isStrict) continue;
-      if (target === "main" && isStrict) continue;
-      const raw = isStrict ? dedupKey.slice(7) : dedupKey;
+      // Tool 1's keys have no prefix; Tool 2's start "strict|", List #5's "creative|"
+      const scope = /^(strict|creative)\|/.exec(dedupKey)?.[1] ?? "main";
+      if (scope !== target) continue;
+      const raw = scope === "main" ? dedupKey : dedupKey.slice(scope.length + 1);
       const [street, zip] = raw.split("|");
       if (street && zip) {
         keys.add(`d:${street}|${zip}`);
@@ -75,7 +75,9 @@ async function dealsTabKeys(sheets: any): Promise<{ title: string; keys: string[
   if (!tab) return { title: name, keys: [], rows: 0 };
   const values: string[][] =
     (await sheets.spreadsheets.values.get({ spreadsheetId, range: tabRange(tab.title, "A:AZ") })).data.values ?? [];
-  const [header = [], ...body] = values;
+  // The header may sit under an instructions row (as on the Team JED tab)
+  const headerRow = Math.max(0, values.slice(0, 5).findIndex((r) => r.includes("Address")));
+  const [header = [], ...body] = values.slice(headerRow);
   const addrCol = header.indexOf("Address"), zipCol = header.indexOf("Zip"), linkCol = header.indexOf("Link");
   const keys = new Set<string>();
   let rows = 0;
@@ -123,21 +125,32 @@ function block(indent: string, source: string, keys: string[]): string {
   const strict = await tabKeys(sheets, "strict");
   console.log(`${main.title}: ${main.rows} listings → ${main.keys.length} keys (sheet + DB)`);
   console.log(`${strict.title}: ${strict.rows} listings → ${strict.keys.length} keys (sheet + DB)`);
+  const creative = await tabKeys(sheets, "creative").catch((err) => {
+    console.warn(`List #5 tab not read (${err.message}) — its scripts' skiplist is left as is`);
+    return null;
+  });
+  if (creative) console.log(`${creative.title}: ${creative.rows} listings → ${creative.keys.length} keys (sheet + DB)`);
   const deals = await dealsTabKeys(sheets);
   if (deals) {
     dealsTitle = deals.title;
     console.log(`${deals.title}: ${deals.rows} deals → ${deals.keys.length} keys`);
   } else console.log("DEALS_SPREADSHEET_ID isn't set — the deals scripts' skiplist is left as is");
 
-  // [folder, tab, only these files (all .js when omitted)]
+  // [folder under scripts/, tab, only these files (all .js when omitted)]
   const folders: Array<[string, typeof main, string[]?]> = [
-    ["tool1", main],
-    ["tool2-under200k", strict],
-    ["tools", strict, ["zillow-tab2-checker.js", "realtor-tab2-checker.js"]],
-    ...(deals ? ([["deals", deals]] as Array<[string, typeof main]>) : []),
+    ["browser-scrape/tool-1-adu-listings/2-scrape", main],
+    ["browser-scrape/tool-2-under-200k/2-scrape", strict],
+    ["console/tools", strict, ["zillow-tab2-checker.js", "realtor-tab2-checker.js"]],
+    ...(creative ? ([["browser-scrape/list-5-creative-finance/2-scrape", creative]] as Array<[string, typeof main]>) : []),
+    ...(deals
+      ? ([
+          ["browser-scrape/automated-deal-sourcing/2-scrape", deals],
+          ["browser-scrape/automated-deal-sourcing/3-zillow-check", deals],
+        ] as Array<[string, typeof main]>)
+      : []),
   ];
   for (const [folder, tab, only] of folders) {
-    const dir = path.join(__dirname, "..", "console", folder);
+    const dir = path.join(__dirname, "..", folder);
     for (const name of fs.readdirSync(dir).filter((f) => f.endsWith(".js") && (!only || only.includes(f))).sort()) {
       const file = path.join(dir, name);
       const src = fs.readFileSync(file, "utf8");

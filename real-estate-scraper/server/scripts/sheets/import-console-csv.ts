@@ -1,7 +1,9 @@
 // scripts/import-console-csv.ts
 // ─────────────────────────────────────────────────────────────────────────────
-// Imports the CSV a browser-console script downloads (scripts/console/tool1/*
-// and scripts/console/tool2-under200k/*) into the property research sheets.
+// Imports what a Tool 1 or Tool 2 browser script copied
+// (scripts/browser-scrape/tool-1-adu-listings/2-scrape/*,
+// scripts/browser-scrape/tool-2-under-200k/2-scrape/*), saved as a .csv or
+// tab-separated .tsv file, into the property research sheets.
 //
 //   npm run console:import -- "C:/Users/USER/Downloads/tool1-redfin-2026-10-26.csv"
 //   npm run console:import -- <file.csv> --dry-run      # report only
@@ -31,8 +33,12 @@ const { sheetKeys } = require("./console-sheet-keys");
 
 const KEY_FILE = path.join(__dirname, "..", "..", "amazing-properties-447020-b2f3946f4b3e.json");
 
-/** RFC-4180 CSV → array of records keyed by the header row. */
+/**
+ * CSV (RFC-4180) or tab-separated text → records keyed by the header row.
+ * The browser scripts copy tab-separated text, so it can be imported as is.
+ */
 function parseCsv(text: string): Record<string, string>[] {
+  const sep = text.split(/\r?\n/, 1)[0].includes("\t") ? "\t" : ",";
   const rows: string[][] = [];
   let row: string[] = [], cell = "", quoted = false;
   for (let i = 0; i < text.length; i++) {
@@ -41,8 +47,8 @@ function parseCsv(text: string): Record<string, string>[] {
       if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
       else if (ch === '"') quoted = false;
       else cell += ch;
-    } else if (ch === '"') quoted = true;
-    else if (ch === ",") { row.push(cell); cell = ""; }
+    } else if (ch === '"' && (sep === "," || !cell)) quoted = true;
+    else if (ch === sep) { row.push(cell); cell = ""; }
     else if (ch === "\n" || ch === "\r") {
       if (ch === "\r" && text[i + 1] === "\n") i++;
       row.push(cell); rows.push(row); row = []; cell = "";

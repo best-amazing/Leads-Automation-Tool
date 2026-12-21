@@ -1,7 +1,7 @@
 // scripts/deals/sources/common.ts
 // ─────────────────────────────────────────────────────────────────────────────
 // What every deal source shares: the source interface, the target-market
-// filter and the text helpers the browser scripts in scripts/console/deals/
+// filter and the text helpers the browser scripts in scripts/browser-scrape/automated-deal-sourcing/
 // used (units, phone, email, address parts).
 // ─────────────────────────────────────────────────────────────────────────────
 import { DealRow } from "../deal-columns";

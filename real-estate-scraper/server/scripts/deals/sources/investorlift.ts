@@ -1,7 +1,7 @@
 // scripts/deals/sources/investorlift.ts
 // ─────────────────────────────────────────────────────────────────────────────
 // InvestorLift marketplace (task O3.8 / T4.4): multi-unit deals under $300k
-// in the target markets. Server port of scripts/console/deals/deals-investorlift.js.
+// in the target markets. Server port of scripts/browser-scrape/automated-deal-sourcing/2-scrape/deals-investorlift.js.
 //
 // Needs a logged-in session: investorlift-session.json, made with
 // `npm run session:investorlift`. InvestorLift blocks proxied requests (see

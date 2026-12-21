@@ -39,7 +39,7 @@ How each source gets its pages:
 | Offmarket | `offmarket.scraper.ts` | Playwright + proxy | Not re-tested |
 | Propwire | `propwire/propwire.scraper.ts` (registry only) | `api.propwire.com` + `PROPWIRE_BEARER_TOKEN`, Oxylabs for HTML | **Not in the Tool 1 run.** Tool 1 Propwire leads only come from the browser script |
 
-The browser scripts in `scripts/console/tool1/` and `scripts/console/tool2-under200k/` copy the same criteria. They're the fallback whenever a server source is down.
+The browser scripts in `scripts/browser-scrape/tool-1-adu-listings/2-scrape/` and `scripts/browser-scrape/tool-2-under-200k/2-scrape/` copy the same criteria. They're the fallback whenever a server source is down.
 
 ### Seven separate Oxylabs clients
 
@@ -60,7 +60,7 @@ The browser scripts in `scripts/console/tool1/` and `scripts/console/tool2-under
 
 | Stage | Built as | Where |
 |---|---|---|
-| 1. Sources → candidates CSV | Browser scripts for Craigslist, InvestorLift and OfferMarket. OfferMarket also runs from Node | `scripts/console/deals/` |
+| 1. Sources → candidates CSV | Browser scripts for Craigslist, InvestorLift and OfferMarket. OfferMarket also runs from Node | `scripts/browser-scrape/automated-deal-sourcing/` |
 | 2a. Zillow check (off market, schools, Zestimate) | Browser script | `deals-zillow-checker.js` |
 | 2b. Estimates (Zillow → Redfin → Realtor → Propwire) | Browser script | `deals-estimates.js` |
 | 3. Import, rules, ranking | Server | `npm run deals:import` (`scripts/deals/import-deals-csv.ts`) |

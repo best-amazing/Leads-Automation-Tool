@@ -1,7 +1,7 @@
 // scripts/deals/sources/offermarket.ts
 // ─────────────────────────────────────────────────────────────────────────────
 // OfferMarket (task O3.2 / T4.5): live multi-unit listings under $300k in the
-// target markets. Server port of scripts/console/deals/deals-offermarket.js.
+// target markets. Server port of scripts/browser-scrape/automated-deal-sourcing/2-scrape/deals-offermarket.js.
 //
 // The listings directory (/listings-directory) links every listing with its
 // full address in the link. Listings in the target markets are read from the
