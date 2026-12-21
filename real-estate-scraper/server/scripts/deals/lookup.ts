@@ -41,6 +41,7 @@ import { lookupPropwireViaOxylabs, PropwireSessionError } from "../../src/scrape
 /** Set once Propwire can't be used (no session, or it expired), so the run stops trying. */
 let propwireOff = "";
 import { todayEastern } from "./deal-sheet";
+import { dbCacheGet, dbCacheSet } from "../../src/utils/db-cache";
 
 const ZILLOW = "https://www.zillow.com";
 
@@ -270,26 +271,15 @@ export async function lookupDeal(row: DealRow): Promise<DealRow> {
 }
 
 // ── Result cache ────────────────────────────────────────────────────────────
-// deals:run runs back-to-back, so the same candidates come round every few
-// minutes. A row's check is reused for DEALS_LOOKUP_CACHE_HOURS (default 24)
-// as long as the address and asking price are unchanged.
-const LOOKUP_CACHE_FILE = path.resolve(__dirname, "../../data/deals/lookup-cache.json");
+// The same candidates come round run after run. A row's check is reused for
+// DEALS_LOOKUP_CACHE_HOURS (default 24) as long as the address and asking
+// price are unchanged. Kept in the database (src/utils/db-cache.ts) so a
+// restart, which wipes Render's disk, doesn't pay for the checks again.
 const LOOKUP_CACHE_MS = Number(process.env.DEALS_LOOKUP_CACHE_HOURS ?? 24) * 60 * 60 * 1000;
 const CHECK_KEYS = [
   "Matched Address", "Zillow Link", "Zillow Status", "Zillow HS Rating", "Zillow Est",
   "Redfin Est", "Realtor Est", "Propwire Est", "Check Result", "Check Notes", "Baths", "Beds",
 ] as const;
-type CacheEntry = { at: number; check: DealRow };
-
-function loadLookupCache(): Record<string, CacheEntry> {
-  try {
-    const all = JSON.parse(fs.readFileSync(LOOKUP_CACHE_FILE, "utf8")) as Record<string, CacheEntry>;
-    const now = Date.now();
-    return Object.fromEntries(Object.entries(all).filter(([, e]) => now - e.at <= LOOKUP_CACHE_MS));
-  } catch {
-    return {};
-  }
-}
 const lookupKey = (r: DealRow) => {
   const a = fullAddress(r);
   return a && /\d/.test(r.Address ?? "") ? `${a.toLowerCase()}|${r["Asking Price"] ?? ""}` : "";
@@ -298,28 +288,21 @@ const lookupKey = (r: DealRow) => {
 /** Looks up every row; stops early (keeping what it has) if Oxylabs is out of quota. */
 export async function lookupDeals(rows: DealRow[]): Promise<DealRow[]> {
   const out: DealRow[] = [];
-  const cache = LOOKUP_CACHE_MS > 0 ? loadLookupCache() : {};
-  const save = () => {
-    if (LOOKUP_CACHE_MS <= 0) return;
-    fs.mkdirSync(path.dirname(LOOKUP_CACHE_FILE), { recursive: true });
-    fs.writeFileSync(LOOKUP_CACHE_FILE, JSON.stringify(cache));
-  };
   for (const [i, row] of rows.entries()) {
     const label = fullAddress(row) || row.Link || `row ${i + 1}`;
     const key = lookupKey(row);
-    const hit = key ? cache[key] : undefined;
+    const hit = key ? await dbCacheGet<DealRow>("deals-lookup", key, LOOKUP_CACHE_MS) : undefined;
     if (hit) {
-      const r = { ...row, ...hit.check };
+      const r = { ...row, ...hit.value };
       out.push(r);
-      console.log(`[deals:lookup] ${i + 1}/${rows.length} ${label}: ${r["Check Result"]} (checked ${Math.round((Date.now() - hit.at) / 60000)} min ago)`);
+      console.log(`[deals:lookup] ${i + 1}/${rows.length} ${label}: ${r["Check Result"]} (checked ${Math.round((Date.now() - hit.at.getTime()) / 60000)} min ago)`);
       continue;
     }
     try {
       const r = await lookupDeal(row);
       out.push(r);
-      if (key) {
-        cache[key] = { at: Date.now(), check: Object.fromEntries(CHECK_KEYS.filter((k) => r[k] != null).map((k) => [k, r[k]])) as DealRow };
-        save();
+      if (key && LOOKUP_CACHE_MS > 0) {
+        await dbCacheSet("deals-lookup", key, Object.fromEntries(CHECK_KEYS.filter((k) => r[k] != null).map((k) => [k, r[k]])));
       }
       console.log(`[deals:lookup] ${i + 1}/${rows.length} ${label}: ${r["Check Result"]}${r["Check Notes"] ? ` — ${r["Check Notes"]}` : ""}`);
     } catch (err: any) {

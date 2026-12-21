@@ -32,15 +32,16 @@ import { bpClassifieds } from "./sources/bp-classifieds";
 import { creativelisting } from "./sources/creativelisting";
 import { logOxylabsUsage } from "../../src/scrapers/shared/oxylabs";
 import { todayEastern } from "./deal-sheet";
+import { SERVER_ROOT } from "../../src/utils/server-root";
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { sheetKeys } = require("../sheets/console-sheet-keys");
+const { sheetKeys } = require(path.join(SERVER_ROOT, "scripts/sheets/console-sheet-keys"));
 
 // OfferMarket runs last: it reads the most pages, so the faster sources
 // finish first even when a run is cut short.
 export const SOURCES: DealSource[] = [craigslist, investorlift, biggerpockets, bpClassifieds, dealdepot, creativelisting, offermarket];
 
 export function dealsDataDir(): string {
-  const dir = path.resolve(__dirname, "../../data/deals");
+  const dir = path.join(SERVER_ROOT, "data/deals");
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }

@@ -22,9 +22,24 @@
 //                     blocked (403/429/bot page) or fails
 //   cacheTtlMs        reuse a page fetched within this many ms (disk cache)
 //
-// OXYLABS_DAILY_BUDGET caps Oxylabs requests per calendar day (UTC) across all
-// processes on this machine; once reached, calls return null with reason
-// "budget". Direct fetches and cache hits don't count.
+// Daily budget: Oxylabs results are counted per source in the daily-stats
+// table (metric "oxylabs_requests", stats day in America/New_York), so every
+// process and restart shares one count. Only answers Oxylabs returned (HTTP
+// 200) count; refused requests (quota, auth, rate limit) aren't billed and
+// don't. Each scope falls in a group with its own allowance, and there is a
+// total; once either is reached, calls return null with reason "budget".
+// Direct fetches and cache hits don't count.
+//   OXYLABS_DAILY_BUDGET     total per day (default 1200; 0 = no limit)
+//   OXYLABS_BUDGET_ZILLOW    zillow* scopes (default 550)
+//   OXYLABS_BUDGET_DEALS     deals* scopes (default 350)
+//   OXYLABS_BUDGET_REDFIN    redfin* scopes (default 200)
+//   OXYLABS_BUDGET_OTHER     everything else (default 100)
+// The defaults fit the Micro plan (~36k–42k results a month).
+//
+// An account that answers "out of quota" is skipped for
+// OXYLABS_QUOTA_RECHECK_HOURS (default 6) in every process (remembered in
+// BackfillCursor as "oxylabs-quota:<account>"), then tried once again, so a
+// top-up or the monthly reset is picked up without a redeploy.
 // ─────────────────────────────────────────────────────────────────────────────
 import * as https from "https";
 import * as http from "http";
@@ -35,7 +50,8 @@ import * as crypto from "crypto";
 import * as dns from "dns";
 
 import { logger } from "../../utils/logger";
-import { countStat } from "../../utils/daily-stats";
+import { countStat, flushStats, statsDay } from "../../utils/daily-stats";
+import { prisma } from "../../db/client";
 import { SERVER_ROOT } from "../../utils/server-root";
 import { sleep } from "../../utils/browser";
 
@@ -160,10 +176,29 @@ function configuredCredentials(): Credential[] {
   return out;
 }
 
-const exhaustedCredentials = new Set<Credential["name"]>();
+/** Accounts out of quota, with the time to try them again. */
+const exhaustedCredentials = new Map<Credential["name"], number>();
+
+const quotaRecheckMs = () => (Number(process.env.OXYLABS_QUOTA_RECHECK_HOURS) || 6) * 3_600_000;
 
 function activeCredential(): Credential | null {
-  return configuredCredentials().find((c) => !exhaustedCredentials.has(c.name)) ?? null;
+  const now = Date.now();
+  return configuredCredentials().find((c) => (exhaustedCredentials.get(c.name) ?? 0) <= now) ?? null;
+}
+
+/** The database is used for shared state unless stats are off (tests). */
+const sharedStateOn = () => process.env.DAILY_STATS !== "off" && !!process.env.DATABASE_URL;
+
+function markExhausted(name: Credential["name"]) {
+  exhaustedCredentials.set(name, Date.now() + quotaRecheckMs());
+  if (!sharedStateOn()) return;
+  prisma.backfillCursor
+    .upsert({
+      where: { source: `oxylabs-quota:${name}` },
+      create: { source: `oxylabs-quota:${name}`, seenIds: [], processedCount: 0, lastRunAt: new Date() },
+      update: { lastRunAt: new Date() },
+    })
+    .catch((err) => logger.debug(`[oxylabs] couldn't save quota state: ${err.message}`));
 }
 
 // ── usage counters and daily budget ─────────────────────────────────────────
@@ -191,49 +226,99 @@ export function getOxylabsUsage(): Record<string, OxylabsScopeUsage> {
 
 /** One line per scope, for run summaries. */
 export function logOxylabsUsage(prefix = "[oxylabs]") {
-  const today = readDailyCount();
   for (const [scope, u] of usage) {
     logger.info(
       `${prefix} ${scope}: ${u.requests} Oxylabs request(s) (${u.ok} ok, ${u.failed} failed, ${u.rateLimited} rate-limited), ${u.direct} direct, ${u.cacheHits} from cache`,
     );
   }
-  const budget = dailyBudget();
-  logger.info(`${prefix} today: ${today} Oxylabs request(s)${budget ? ` of ${budget}` : ""}`);
+  const used = [...groupUsed.values()].reduce((x, y) => x + y, 0);
+  const total = budgetLimit("total");
+  logger.info(`${prefix} today: ${used} Oxylabs result(s)${total ? ` of ${total}` : ""}`);
 }
 
-function dailyBudget(): number {
-  const n = Number(process.env.OXYLABS_DAILY_BUDGET ?? "");
+// ── daily budget ────────────────────────────────────────────────────────────
+
+type BudgetGroup = "zillow" | "deals" | "redfin" | "other";
+
+const BUDGET_DEFAULTS: Record<BudgetGroup | "total", number> = { total: 1200, zillow: 550, deals: 350, redfin: 200, other: 100 };
+
+export function budgetGroup(scope: string): BudgetGroup {
+  if (scope.startsWith("deals")) return "deals";
+  if (scope.startsWith("zillow")) return "zillow";
+  if (scope.startsWith("redfin")) return "redfin";
+  return "other";
+}
+
+/** Today's allowance for a group (or the total); 0 = no limit. */
+function budgetLimit(group: BudgetGroup | "total"): number {
+  const name = group === "total" ? "OXYLABS_DAILY_BUDGET" : `OXYLABS_BUDGET_${group.toUpperCase()}`;
+  const raw = process.env[name];
+  const n = raw == null || raw === "" ? BUDGET_DEFAULTS[group] : Number(raw);
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-function usageFile(day = new Date().toISOString().slice(0, 10)): string {
-  return path.join(cacheDir(), `usage-${day}.json`);
-}
+// Today's results per group: read from the database every few minutes (other
+// processes count too), plus what this process has used since.
+const groupUsed = new Map<BudgetGroup, number>();
+let budgetDay = "";
+let budgetSyncedAt = 0;
+const warnedBudget = new Set<string>();
+const BUDGET_SYNC_MS = 5 * 60_000;
 
-/** Oxylabs requests counted on this machine for a UTC day (YYYY-MM-DD). */
-export function oxylabsRequestsOn(day: string): number {
-  try {
-    return Number(JSON.parse(fs.readFileSync(usageFile(day), "utf8")).requests) || 0;
-  } catch {
-    return 0;
+async function syncSharedState(): Promise<void> {
+  const day = statsDay();
+  if (day !== budgetDay) {
+    groupUsed.clear();
+    warnedBudget.clear();
+    budgetDay = day;
+    budgetSyncedAt = 0;
   }
-}
-
-function readDailyCount(): number {
+  if (!sharedStateOn() || Date.now() - budgetSyncedAt < BUDGET_SYNC_MS) return;
+  budgetSyncedAt = Date.now();
   try {
-    return Number(JSON.parse(fs.readFileSync(usageFile(), "utf8")).requests) || 0;
-  } catch {
-    return 0;
-  }
-}
+    await flushStats();
+    const rows = await prisma.pipelineDailyCount.findMany({
+      where: { day, metric: "oxylabs_requests" },
+      select: { source: true, count: true },
+    });
+    groupUsed.clear();
+    for (const r of rows) groupUsed.set(budgetGroup(r.source), (groupUsed.get(budgetGroup(r.source)) ?? 0) + r.count);
 
-function addDailyCount() {
-  try {
-    fs.mkdirSync(cacheDir(), { recursive: true });
-    fs.writeFileSync(usageFile(), JSON.stringify({ requests: readDailyCount() + 1 }));
+    const quota = await prisma.backfillCursor.findMany({
+      where: { source: { startsWith: "oxylabs-quota:" } },
+      select: { source: true, lastRunAt: true },
+    });
+    for (const q of quota) {
+      const name = q.source.slice("oxylabs-quota:".length) as Credential["name"];
+      const until = (q.lastRunAt?.getTime() ?? 0) + quotaRecheckMs();
+      if (until > Date.now() && until > (exhaustedCredentials.get(name) ?? 0)) exhaustedCredentials.set(name, until);
+    }
   } catch (err: any) {
-    logger.debug(`[oxylabs] couldn't record daily usage: ${err.message}`);
+    logger.debug(`[oxylabs] couldn't read shared usage: ${err.message}`);
   }
+}
+
+/** Why a request for this scope may not go out today, or null when it may. */
+function overBudget(scope: string): string | null {
+  const group = budgetGroup(scope);
+  const groupLimit = budgetLimit(group);
+  if (groupLimit && (groupUsed.get(group) ?? 0) >= groupLimit) return `${group} allowance of ${groupLimit}`;
+  const total = budgetLimit("total");
+  const used = [...groupUsed.values()].reduce((x, y) => x + y, 0);
+  if (total && used >= total) return `daily budget of ${total}`;
+  return null;
+}
+
+function countResult(scope: string) {
+  const group = budgetGroup(scope);
+  groupUsed.set(group, (groupUsed.get(group) ?? 0) + 1);
+  countStat(scope, "oxylabs_requests");
+}
+
+/** Oxylabs results counted for a stats day (YYYY-MM-DD, America/New_York). */
+export async function oxylabsRequestsOn(day: string): Promise<number> {
+  const rows = await prisma.pipelineDailyCount.findMany({ where: { day, metric: "oxylabs_requests" }, select: { count: true } });
+  return rows.reduce((n, r) => n + r.count, 0);
 }
 
 // ── page cache ──────────────────────────────────────────────────────────────
@@ -407,6 +492,8 @@ export function __setOxylabsTransportsForTests(t?: { oxylabs?: OxylabsTransport;
 export function __resetOxylabsStateForTests() {
   exhaustedCredentials.clear();
   usage.clear();
+  groupUsed.clear();
+  warnedBudget.clear();
   oxylabsScopeCooldownUntil.clear();
 }
 
@@ -450,6 +537,7 @@ async function attemptOxylabs(
   ];
   if (context.length) payload.context = context;
 
+  await syncSharedState();
   // Loop only to switch accounts when one runs out of quota
   for (;;) {
     const cred = activeCredential();
@@ -459,15 +547,17 @@ async function attemptOxylabs(
         reason: configuredCredentials().length ? "quota" : "no-credentials",
       };
     }
-    const budget = dailyBudget();
-    if (budget && readDailyCount() >= budget) {
-      logger.warn(`${tag} Oxylabs daily budget of ${budget} reached — skipping ${url.slice(0, 80)}`);
+    const over = overBudget(scope);
+    if (over) {
+      // Once per group a day; later skips go to debug so the log stays readable
+      const key = `${budgetGroup(scope)}|${over}`;
+      const log = warnedBudget.has(key) ? logger.debug.bind(logger) : logger.warn.bind(logger);
+      warnedBudget.add(key);
+      log(`${tag} Oxylabs ${over} reached for today — skipping ${url.slice(0, 80)}`);
       return { kind: "fail", reason: "budget" };
     }
 
     bump(scope, "requests");
-    addDailyCount();
-    countStat(scope, "oxylabs_requests");
     let resp: { status: number; body: string } | undefined;
     // A dropped connection or a DNS hiccup is worth two quick retries; it isn't a rate limit
     for (let netTry = 0; !resp; netTry++) {
@@ -484,7 +574,7 @@ async function attemptOxylabs(
     }
 
     if (resp.status === 429 && /quota/i.test(resp.body)) {
-      exhaustedCredentials.add(cred.name);
+      markExhausted(cred.name);
       const next = activeCredential();
       logger.warn(
         `${tag} Oxylabs ${cred.name === "key" ? "API key" : "username/password"} plan is out of quota` +
@@ -496,7 +586,7 @@ async function attemptOxylabs(
     }
     if (resp.status === 401 || resp.status === 403) {
       logger.error(`${tag} Oxylabs ${resp.status} — ${cred.name === "key" ? "OXYLABS_API_KEY" : "OXYLABS_USERNAME/OXYLABS_PASSWORD"} rejected`);
-      exhaustedCredentials.add(cred.name);
+      exhaustedCredentials.set(cred.name, Number.MAX_SAFE_INTEGER); // wrong credentials stay off
       if (activeCredential()) continue;
       bump(scope, "failed");
       return { kind: "fail", reason: "auth" };
@@ -512,6 +602,8 @@ async function attemptOxylabs(
       bump(scope, "failed");
       return { kind: "fail", reason: "http-error", status: resp.status };
     }
+    // Oxylabs returned a result: this is what the plan is billed for
+    countResult(scope);
 
     let envelope: any;
     try {

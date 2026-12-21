@@ -19,12 +19,13 @@ import * as crypto from "crypto";
 import * as fs from "fs";
 import * as path from "path";
 import { oxylabsFetchDetailed } from "../../src/scrapers/shared/oxylabs";
+import { SERVER_ROOT } from "../../src/utils/server-root";
 
 const SEARCH_URL =
   process.env.OXYLABS_SEARCH_URL || "https://webapi.oxylabs.io/v1/search";
 const API_KEY = process.env.OXYLABS_API_KEY || "";
 const CONCURRENCY = Number(process.env.OXYLABS_CONCURRENCY || 3);
-const CACHE_ROOT = path.resolve(__dirname, "../../.oxylabs-cache");
+const CACHE_ROOT = path.join(SERVER_ROOT, ".oxylabs-cache");
 const PAGE_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
 /**
  * Cache for search and list pages. Short, because deals:run runs back-to-back

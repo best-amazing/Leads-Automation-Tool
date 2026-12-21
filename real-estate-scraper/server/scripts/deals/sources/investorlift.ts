@@ -16,13 +16,14 @@
 import * as fs from "fs";
 import * as path from "path";
 import { DealRow } from "../deal-columns";
+import { SERVER_ROOT } from "../../../src/utils/server-root";
 import {
   DealSource, SourceOptions, MAX_ASKING_PRICE, MIN_PRICE, MIN_TOTAL_BEDS,
   emailOf, htmlText, inStates, marketGroup, num, pause, phoneOf, skipCounter, typeOf, unitsOf,
 } from "./common";
 
 const API = "https://investorlift.com/marketplace/api/customer/api/properties";
-const SESSION_FILE = path.resolve(__dirname, "../../../investorlift-session.json");
+const SESSION_FILE = path.join(SERVER_ROOT, "investorlift-session.json");
 const LOOKBACK_DAYS = 60;
 const REQUEST_TIMEOUT_MS = 90_000; // the list is ~17 MB
 // property_type_id from /api/customer/api/dictionaries: 5 = multi-family;

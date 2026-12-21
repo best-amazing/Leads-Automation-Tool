@@ -149,6 +149,17 @@ export class ZillowAduScraper extends ZillowScraper {
         `[${this.sourceName}] ── Market: ${market.name} (${market.listingType}) ──`,
       );
 
+      // A market read to its end recently is skipped until
+      // ZILLOW_MARKET_RECHECK_HOURS (default 12) have passed: every check costs
+      // at least one Oxylabs request, and the pipeline lanes run all day.
+      const checkKey = `${this.sourceName}:checked:${market.name}`;
+      const recheckMs = Number(process.env.ZILLOW_MARKET_RECHECK_HOURS ?? 12) * 3_600_000;
+      const lastCheck = recheckMs > 0 ? await getLastBackfillStatus(checkKey).catch(() => null) : null;
+      if (lastCheck?.lastRunAt && Date.now() - lastCheck.lastRunAt.getTime() < recheckMs) {
+        logger.info(`[${this.sourceName}] ${market.name}: checked ${Math.round((Date.now() - lastCheck.lastRunAt.getTime()) / 60_000)} min ago — skipping`);
+        continue;
+      }
+
       let stopPaging = false;
       let rawScannedForMarket = 0;
 
@@ -389,6 +400,10 @@ export class ZillowAduScraper extends ZillowScraper {
       if (!swept && reachedEnd) {
         await saveBackfillStatus(sweepKey, 1).catch(() => {});
         logger.info(`[${this.sourceName}] ${market.name}: full sweep done — next runs read the newest pages only`);
+      }
+      // Read to its end (not cut off by the batch size): rest until the recheck
+      if ((swept || reachedEnd) && processedThisBatch < BACKFILL_BATCH_SIZE) {
+        await saveBackfillStatus(checkKey, 0).catch(() => {});
       }
       if (processedThisBatch >= BACKFILL_BATCH_SIZE) break;
       if (global.gc) global.gc();

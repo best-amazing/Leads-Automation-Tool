@@ -31,6 +31,7 @@ import { CronJob } from "cron";
 import axios from "axios";
 import { logger } from "../../../utils/logger";
 import { SERVER_ROOT } from "../../../utils/server-root";
+import { nodeScriptArgs } from "../../../utils/node-script";
 import { runAduResearch } from "./run-adu-research";
 import { aduRunState } from "../core/adu-run-state";
 
@@ -156,16 +157,17 @@ export function startAduWatchdog(): void {
 
 // ── Deal sourcing (task O4.1) ───────────────────────────────────────────────
 // Runs `scripts/deals/run.ts` (scrape → lookup → import) in a child process,
-// so it shares the Oxylabs budget file but not this process's state. It works
-// like the Tool 1/Tool 2 watchdog: a run on start-up, then every tick starts a
-// new run unless the previous one is still going.
+// so it shares the Oxylabs daily budget (kept in the database) but not this
+// process's state. A tick starts a run unless the previous one is still going.
+// Every run re-scrapes all sources, so it runs once a day by default: every 10
+// minutes used most of the Oxylabs plan by itself.
 //   DEALS_CRON_ENABLED   "true" to run it (default off)
-//   DEALS_CRON_SCHEDULE  how often to check (default: same as ADU_CRON_SCHEDULE,
-//                        every 10 minutes); "0 6 * * *" makes it once a day
+//   DEALS_CRON_SCHEDULE  when to run (default "0 7 * * *", 7am daily)
 //   DEALS_CRON_TIMEZONE  default ADU_CRON_TIMEZONE
 //   DEALS_CRON_SOURCES   sources argument (default "all")
 //   DEALS_CRON_WRITE     "true" to write the deals tab; otherwise a dry run
-//   DEALS_CRON_RUN_ON_START "false" to wait for the first tick instead
+//   DEALS_CRON_RUN_ON_START "true" to also run at start-up (default off: a
+//                        restart, including a memory restart, would start one)
 // An alert (ntfy topic / webhook) goes out when a run fails or finds new
 // qualified deals; ADU_ALERT_ON_SUCCESS=true sends one after every run.
 
@@ -184,11 +186,11 @@ function startDealsJob(): void {
     logger.info("[deals-cron] off (set DEALS_CRON_ENABLED=true to run deal sourcing)");
     return;
   }
-  const schedule = process.env.DEALS_CRON_SCHEDULE || SCHEDULE;
+  const schedule = process.env.DEALS_CRON_SCHEDULE || "0 7 * * *";
   const tz = process.env.DEALS_CRON_TIMEZONE || TIMEZONE;
   const write = process.env.DEALS_CRON_WRITE === "true";
   const sources = process.env.DEALS_CRON_SOURCES || "all";
-  const runOnStart = process.env.DEALS_CRON_RUN_ON_START !== "false";
+  const runOnStart = process.env.DEALS_CRON_RUN_ON_START === "true";
   new CronJob(
     schedule,
     async () => {
@@ -201,9 +203,7 @@ function startDealsJob(): void {
       logger.info(`[deals-cron] starting deals:run ${sources}${write ? " --write" : " (dry run)"}`);
       try {
         const { spawn } = await import("child_process");
-        const path = await import("path");
-        const script = path.join(SERVER_ROOT, "scripts/deals/run.ts");
-        const child = spawn(process.execPath, ["-r", "ts-node/register/transpile-only", script, sources, ...(write ? ["--write"] : [])], {
+        const child = spawn(process.execPath, nodeScriptArgs("scripts/deals/run", [sources, ...(write ? ["--write"] : [])]), {
           cwd: SERVER_ROOT,
           env: process.env,
         });
@@ -250,11 +250,9 @@ function startDealsJob(): void {
 
 async function dealsQualifiedOn(day: string): Promise<string> {
   const { spawn } = await import("child_process");
-  const path = await import("path");
-  const script = path.join(SERVER_ROOT, "scripts/deals/import-deals-csv.ts");
   return new Promise((resolve) => {
     let out = "";
-    const child = spawn(process.execPath, ["-r", "ts-node/register/transpile-only", script, "--check-cap", "--date", day], {
+    const child = spawn(process.execPath, nodeScriptArgs("scripts/deals/import-deals-csv", ["--check-cap", "--date", day]), {
       cwd: SERVER_ROOT,
       env: process.env,
     });
@@ -273,11 +271,11 @@ export async function buildDailySummary(now = new Date()): Promise<string> {
   const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
   const tz = process.env.DAILY_SUMMARY_TIMEZONE || "America/New_York";
   const easternDay = yesterday.toLocaleDateString("en-CA", { timeZone: tz }); // YYYY-MM-DD
-  const utcDay = yesterday.toISOString().slice(0, 10);
-  const [tool1, tool2, deals] = await Promise.all([
+  const [tool1, tool2, deals, oxylabs] = await Promise.all([
     countAduRowsForDate("main", yesterday),
     countAduRowsForDate("strict", yesterday),
     dealsQualifiedOn(easternDay),
+    oxylabsRequestsOn(easternDay).then(String, () => "unknown"),
   ]);
   const n = (v: number | null) => (v == null ? "unknown" : String(v));
   return [
@@ -285,7 +283,7 @@ export async function buildDailySummary(now = new Date()): Promise<string> {
     `Tool 1 rows: ${n(tool1)}`,
     `Tool 2 rows: ${n(tool2)}`,
     `Qualified deals: ${deals}`,
-    `Oxylabs requests (${utcDay} UTC): ${oxylabsRequestsOn(utcDay)}`,
+    `Oxylabs results: ${oxylabs}`,
   ].join("\n");
 }
 

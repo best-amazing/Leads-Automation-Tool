@@ -33,6 +33,7 @@ import { google, sheets_v4 } from "googleapis";
 import { readDealRows, DealRow } from "./deal-columns";
 import { qualifyDeal } from "./deal-rules";
 import { countStat, flushStats } from "../../src/utils/daily-stats";
+import { SERVER_ROOT } from "../../src/utils/server-root";
 import {
   DEAL_SHEET_HEADERS,
   buildDealSheetRow,
@@ -44,12 +45,12 @@ import {
   todayEastern,
 } from "./deal-sheet";
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { sheetKeys } = require("../sheets/console-sheet-keys");
+const { sheetKeys } = require(path.join(SERVER_ROOT, "scripts/sheets/console-sheet-keys"));
 
 const KEY_FILE =
   process.env.GOOGLE_SERVICE_ACCOUNT_KEY_PATH && fs.existsSync(process.env.GOOGLE_SERVICE_ACCOUNT_KEY_PATH)
     ? process.env.GOOGLE_SERVICE_ACCOUNT_KEY_PATH
-    : path.join(__dirname, "..", "..", "amazing-properties-447020-b2f3946f4b3e.json");
+    : path.join(SERVER_ROOT, "amazing-properties-447020-b2f3946f4b3e.json");
 const SPREADSHEET_ID = process.env.DEALS_SPREADSHEET_ID?.trim();
 const TAB_GID = process.env.DEALS_SHEET_GID?.trim() ? Number(process.env.DEALS_SHEET_GID) : undefined;
 /** The tab's current title: found by DEALS_SHEET_GID first (so a rename is harmless), else by name. */

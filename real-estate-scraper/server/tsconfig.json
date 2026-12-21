@@ -14,6 +14,6 @@
     "declarationMap": true,
     "sourceMap": true
   },
-  "include": ["src/**/*", "index.ts"],
+  "include": ["src/**/*", "index.ts", "scripts/deals/**/*.ts"],
   "exclude": ["node_modules", "dist"]
 }

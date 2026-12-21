@@ -21,6 +21,7 @@ import { scrapeDeals, parseSourceArgs, dealsDataDir } from "./scrape";
 import { lookupDeals } from "./lookup";
 import { todayEastern } from "./deal-sheet";
 import { logOxylabsUsage } from "../../src/scrapers/shared/oxylabs";
+import { nodeScriptArgs } from "../../src/utils/node-script";
 
 (async () => {
   const argv = process.argv.slice(2);
@@ -33,7 +34,7 @@ import { logOxylabsUsage } from "../../src/scrapers/shared/oxylabs";
   if (write) {
     const cap = spawnSync(
       process.execPath,
-      ["-r", "ts-node/register/transpile-only", path.join(__dirname, "import-deals-csv.ts"), "--check-cap"],
+      nodeScriptArgs("scripts/deals/import-deals-csv", ["--check-cap"]),
       { stdio: "inherit" },
     );
     if (cap.status === 3) {
@@ -58,7 +59,7 @@ import { logOxylabsUsage } from "../../src/scrapers/shared/oxylabs";
   console.log(`\n── Import${write ? "" : " (dry run; add --write to write the deals tab)"} ──`);
   const res = spawnSync(
     process.execPath,
-    ["-r", "ts-node/register/transpile-only", path.join(__dirname, "import-deals-csv.ts"), checkedFile, ...(write ? [] : ["--dry-run"])],
+    nodeScriptArgs("scripts/deals/import-deals-csv", [checkedFile, ...(write ? [] : ["--dry-run"])]),
     { stdio: "inherit" },
   );
   process.exitCode = res.status ?? 1;

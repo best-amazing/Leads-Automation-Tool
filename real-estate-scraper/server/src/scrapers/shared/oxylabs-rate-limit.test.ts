@@ -48,7 +48,7 @@ function fake(responses: Array<{ status: number; body: string }>) {
 
 async function test(name: string, fn: () => Promise<void> | void) {
   __resetOxylabsStateForTests();
-  delete process.env.OXYLABS_DAILY_BUDGET;
+  for (const k of ["OXYLABS_DAILY_BUDGET", "OXYLABS_BUDGET_ZILLOW", "OXYLABS_BUDGET_DEALS", "OXYLABS_BUDGET_REDFIN", "OXYLABS_BUDGET_OTHER", "OXYLABS_QUOTA_RECHECK_HOURS"]) delete process.env[k];
   await fn();
   console.log(`  ✓ ${name}`);
 }
@@ -221,10 +221,45 @@ async function test(name: string, fn: () => Promise<void> | void) {
   });
 
   await test("OXYLABS_DAILY_BUDGET stops requests once today's count reaches it", async () => {
-    process.env.OXYLABS_DAILY_BUDGET = "1"; // earlier tests already made requests today
-    const calls = fake([]);
-    assert.equal((await oxylabsFetchDetailed("https://a.test/14", { loggerScope: "t" })).reason, "budget");
-    assert.equal(calls.length, 0);
+    process.env.OXYLABS_DAILY_BUDGET = "1";
+    const calls = fake([ok(PAGE)]);
+    assert.equal((await oxylabsFetchDetailed("https://a.test/14", { loggerScope: "t" })).content, PAGE);
+    assert.equal((await oxylabsFetchDetailed("https://a.test/15", { loggerScope: "t" })).reason, "budget");
+    assert.equal(calls.length, 1);
+  });
+
+  await test("each group has its own allowance; other groups keep going", async () => {
+    process.env.OXYLABS_BUDGET_ZILLOW = "1";
+    const calls = fake([ok(PAGE), ok(PAGE)]);
+    assert.equal((await oxylabsFetchDetailed("https://a.test/20", { loggerScope: "zillow" })).content, PAGE);
+    assert.equal((await oxylabsFetchDetailed("https://a.test/21", { loggerScope: "zillow" })).reason, "budget");
+    assert.equal((await oxylabsFetchDetailed("https://a.test/22", { loggerScope: "deals:zillow" })).content, PAGE);
+    assert.equal(calls.length, 2);
+  });
+
+  await test("budget defaults apply when nothing is set (other: 100 a day)", async () => {
+    const calls = fake(Array.from({ length: 100 }, () => ok(PAGE)));
+    for (let i = 0; i < 100; i++) {
+      assert.equal((await oxylabsFetchDetailed(`https://a.test/d${i}`, { loggerScope: "t" })).via, "oxylabs");
+    }
+    assert.equal((await oxylabsFetchDetailed("https://a.test/d100", { loggerScope: "t" })).reason, "budget");
+    assert.equal(calls.length, 100);
+  });
+
+  await test("refused requests (out of quota) don't count against the budget", async () => {
+    process.env.OXYLABS_DAILY_BUDGET = "1";
+    const calls = fake([QUOTA, ok(PAGE)]);
+    assert.equal((await oxylabsFetchDetailed("https://a.test/23", { loggerScope: "t" })).content, PAGE);
+    assert.equal(calls.length, 2);
+  });
+
+  await test("an account out of quota is tried again after OXYLABS_QUOTA_RECHECK_HOURS", async () => {
+    process.env.OXYLABS_QUOTA_RECHECK_HOURS = "0.000001"; // ~4 ms
+    const calls = fake([QUOTA, QUOTA, ok(PAGE)]);
+    assert.equal((await oxylabsFetchDetailed("https://a.test/24", { loggerScope: "t" })).reason, "quota");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal((await oxylabsFetchDetailed("https://a.test/25", { loggerScope: "t" })).content, PAGE);
+    assert.equal(calls.length, 3);
   });
 
   __setOxylabsTransportsForTests();

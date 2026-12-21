@@ -8,6 +8,7 @@
 // with each school's GreatSchools rating: the same rating Zillow shows.
 // ─────────────────────────────────────────────────────────────────────────────
 import { oxylabsFetchDetailed } from "../shared/oxylabs";
+import { dbCacheGet, dbCacheSet } from "../../utils/db-cache";
 
 export interface RedfinSchool {
   name: string;
@@ -70,8 +71,23 @@ export function highSchoolOf(schools: RedfinSchool[]): RedfinSchool | undefined 
   return pool.reduce<RedfinSchool | undefined>((best, s) => (!best || s.rating > best.rating ? s : best), undefined);
 }
 
-/** Fetches a Redfin home page and returns its schools. One Oxylabs request at most. */
+const SCHOOLS_CACHE_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * A home's schools from Redfin. Found lists are kept 30 days in the database
+ * (school ratings rarely change, and Render's disk cache doesn't survive a
+ * restart); otherwise the page is fetched (see fetchRedfinSchoolsPage).
+ */
 export async function fetchRedfinSchools(homeUrl: string): Promise<RedfinSchool[]> {
+  const hit = await dbCacheGet<RedfinSchool[]>("redfin-schools", homeUrl, SCHOOLS_CACHE_MS);
+  if (hit && Array.isArray(hit.value) && hit.value.length) return hit.value;
+  const schools = await fetchRedfinSchoolsPage(homeUrl);
+  if (schools.length) await dbCacheSet("redfin-schools", homeUrl, schools);
+  return schools;
+}
+
+/** Fetches a Redfin home page and returns its schools. Two Oxylabs requests at most. */
+async function fetchRedfinSchoolsPage(homeUrl: string): Promise<RedfinSchool[]> {
   const base = {
     loggerScope: "redfin-schools",
     userAgentType: "desktop_chrome" as const,

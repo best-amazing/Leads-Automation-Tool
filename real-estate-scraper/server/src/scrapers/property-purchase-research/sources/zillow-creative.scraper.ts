@@ -29,7 +29,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import { logger } from "../../../utils/logger";
 import { descriptionQueue } from "../../../utils/queue";
-import { filterUnseenIds, markSeenIds } from "../../../utils/backfill-store";
+import { filterUnseenIds, markSeenIds, getLastBackfillStatus, saveBackfillStatus } from "../../../utils/backfill-store";
 import { isDailyCapReachedCached, isSheetTargetConfigured } from "../../../utils/google-sheets";
 import { countStat, todayCount } from "../../../utils/daily-stats";
 import { oxylabsFetch } from "../../shared/oxylabs";
@@ -93,7 +93,11 @@ export class ZillowCreativeScraper {
       logger.info(`[${this.sourceName}] ${dailyJobs} detail checks already queued today: no search this run`);
       return [];
     }
-    const pages = Number(process.env.ZILLOW_CREATIVE_PAGES ?? 3);
+    const pages = Number(process.env.ZILLOW_CREATIVE_PAGES ?? 2);
+    // Each state + phrase search runs at most once per ZILLOW_CREATIVE_SEARCH_HOURS
+    // (default 24), remembered in the database so restarts don't repeat it.
+    const searchEveryMs = Number(process.env.ZILLOW_CREATIVE_SEARCH_HOURS ?? 24) * 3_600_000;
+    let searchesSkipped = 0;
     const cacheTtlMs = Number(process.env.ZILLOW_CREATIVE_CACHE_HOURS ?? 24) * 3_600_000;
     logger.info(
       `[${this.sourceName}] Starting: ${TARGET_STATES.join(", ")} × ${ZILLOW_CREATIVE_KEYWORDS.length} phrase(s), up to ${pages} page(s) each`,
@@ -102,6 +106,14 @@ export class ZillowCreativeScraper {
     const byUrl = new Map<string, RawListing & { creativeSearch: string }>();
     for (const state of TARGET_STATES) {
       for (const phrase of ZILLOW_CREATIVE_KEYWORDS) {
+        const searchKey = `${this.sourceName}:searched:${state}:${phrase}`;
+        if (searchEveryMs > 0) {
+          const last = await getLastBackfillStatus(searchKey).catch(() => null);
+          if (last?.lastRunAt && Date.now() - last.lastRunAt.getTime() < searchEveryMs) {
+            searchesSkipped++;
+            continue;
+          }
+        }
         for (let page = 1; page <= pages; page++) {
           const html = await oxylabsFetch(zillowKeywordSearchUrl(state, phrase, page), {
             loggerScope: "zillow",
@@ -113,6 +125,7 @@ export class ZillowCreativeScraper {
             logger.warn(`[${this.sourceName}] ${state} "${phrase}" page ${page}: no search results read`);
             break;
           }
+          if (page === 1) await saveBackfillStatus(searchKey, 0).catch(() => {});
           const { listings } = parseZillowResults(searchJson, false);
           for (const l of listings) if (l.url && !byUrl.has(l.url)) byUrl.set(l.url, { ...l, creativeSearch: phrase });
           const totalPages = Number(searchJson?.cat1?.searchList?.totalPages) || 1;
@@ -122,6 +135,7 @@ export class ZillowCreativeScraper {
       }
     }
 
+    if (searchesSkipped) logger.info(`[${this.sourceName}] ${searchesSkipped} search(es) ran in the last ${searchEveryMs / 3_600_000}h — skipped`);
     const unseen = await filterUnseenIds(this.sourceName, [...byUrl.keys()]);
     // Newest first across every state and phrase
     const age = (l: RawListing) => Number(l.daysOnMarket ?? l.daysOnZillow ?? Infinity);

@@ -29,6 +29,7 @@ import { lookupDeals } from "./lookup";
 import { todayEastern } from "./deal-sheet";
 import { dealsDataDir } from "./scrape";
 import { logOxylabsUsage } from "../../src/scrapers/shared/oxylabs";
+import { nodeScriptArgs } from "../../src/utils/node-script";
 import {
   MAX_ASKING_PRICE, MIN_PRICE, MIN_TOTAL_BEDS, emailOf, marketGroup, phoneOf, typeOf, unitsOf,
 } from "./sources/common";
@@ -186,7 +187,7 @@ if (require.main === module) {
     console.log(`\n── Import${write ? "" : " (dry run; add --write to write the deals tab)"} ──`);
     const res = spawnSync(
       process.execPath,
-      ["-r", "ts-node/register/transpile-only", path.join(__dirname, "import-deals-csv.ts"), checkedFile, ...(write ? [] : ["--dry-run"])],
+      nodeScriptArgs("scripts/deals/import-deals-csv", [checkedFile, ...(write ? [] : ["--dry-run"])]),
       { stdio: "inherit" },
     );
     process.exitCode = res.status ?? 1;
