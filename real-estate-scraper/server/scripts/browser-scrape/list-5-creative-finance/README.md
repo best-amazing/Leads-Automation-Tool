@@ -10,7 +10,13 @@ Scripts in `2-scrape/`:
 
 | Script | Open | Finds |
 |---|---|---|
+| `list5-coldwellbanker.js` | coldwellbanker.com | Same as Zillow |
+| `list5-craigslist.js` | craigslist.org (one city site at a time) | Same as Zillow |
+| `list5-crexi.js` | crexi.com | Same as Zillow |
+| `list5-propwire.js` | propwire.com (signed in) | Same as Zillow |
+| `list5-redfin.js` | redfin.com | Same as Zillow |
 | `list5-zillow.js` | zillow.com | Homes whose description offers owner financing, land contract, rent to own, assumable loans and similar, 4+ beds, 2+ baths |
 | `list5-creativelisting.js` | creativelisting.com (signed in) | Subject-to and seller-finance deals |
 
-The scripts only gather candidates. The import applies the full rules.
+These are the same seven sites the server pipeline uses for List #5. The scripts
+only gather candidates. The import applies the full rules.

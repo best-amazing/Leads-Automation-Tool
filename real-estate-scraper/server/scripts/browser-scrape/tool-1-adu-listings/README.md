@@ -12,6 +12,7 @@ Scripts in `2-scrape/`, with the site to open:
 |---|---|
 | `tool1-coldwellbanker.js` | coldwellbanker.com |
 | `tool1-craigslist.js` | craigslist.org |
+| `tool1-creativelisting.js` | creativelisting.com (signed in) |
 | `tool1-crexi.js` | crexi.com |
 | `tool1-investorlift.js` | investorlift.com (signed in) |
 | `tool1-propwire.js` | propwire.com (signed in) |

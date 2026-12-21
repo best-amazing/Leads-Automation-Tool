@@ -122,7 +122,9 @@ export const offermarket: DealSource = {
         const description = htmlText(d.Description);
         const type = String(d.PropertyType ?? "");
         const units =
-          (num(d.Units) ?? 0) >= 2 ? num(d.Units)!
+          // OfferMarket labels some single-family homes "Duplex": its unit count wins
+          num(d.Units) === 1 ? 0
+          : (num(d.Units) ?? 0) >= 2 ? num(d.Units)!
           : /duplex/i.test(type) ? 2 : /triplex/i.test(type) ? 3 : /fourplex|quadplex/i.test(type) ? 4
           : unitsOf(`${type} ${description.slice(0, 600)}`);
         if (!units || /condo|townho|mobile|manufactured|land|lot\b/i.test(type)) { skipListing("not multi-unit"); continue; }

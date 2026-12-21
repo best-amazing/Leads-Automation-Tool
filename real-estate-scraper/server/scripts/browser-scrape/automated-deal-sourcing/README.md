@@ -15,12 +15,14 @@ Scripts in `2-scrape/`:
 
 | Script | Open |
 |---|---|
+| `deals-biggerpockets.js` | biggerpockets.com (Marketplace listings) |
+| `deals-bp-classifieds.js` | biggerpockets.com (Classifieds forum) |
 | `deals-craigslist.js` | craigslist.org |
+| `deals-creativelisting.js` | creativelisting.com (signed in) |
+| `deals-dealdepot.js` | dealdepot.biz |
 | `deals-investorlift.js` | investorlift.com (signed in) |
 | `deals-offermarket.js` | offermarket.us |
 
-Each script copies its rows to the clipboard in the candidates format. Put the
-rows from all three into one file (keep a single header row) for step 3.
-
-BiggerPockets, Deal Depot and Creativelisting have no browser script; the
-server pipeline covers them.
+These are the same seven sources the server pipeline scrapes. Each script
+copies its rows to the clipboard in the candidates format. Put the rows from
+all of them into one file (keep a single header row) for step 3.
