@@ -3,7 +3,8 @@
 // history). Only empty cells are written, and each row's address is re-read
 // right before writing so a row that moved or changed is never overwritten.
 //
-//   node scripts/backfill-deeds-by-gid.js 47791713 402738473 [--dry-run] [--limit N]
+//   node -r ts-node/register scripts/sheets/backfill-deeds-by-gid.js <gid> [<gid>...] [--today | --date MM/DD/YYYY] [--dry-run] [--limit N]
+//   (ts-node because the fallback pipeline is TypeScript; npm run sheet:backfill-deeds does this)
 const { google } = require("googleapis");
 const path = require("path");
 const axios = require("axios");
@@ -16,6 +17,15 @@ const args = process.argv.slice(2);
 const DRY = args.includes("--dry-run");
 const LIMIT = args.includes("--limit") ? Number(args[args.indexOf("--limit") + 1]) : Infinity;
 const GIDS = args.filter((a, i) => /^\d+$/.test(a) && args[i - 1] !== "--limit").map(Number);
+// --today, or --date MM/DD/YYYY: only rows whose "Date Found" (or "Date Added") is that day
+const ONLY_DATE = args.includes("--today") ? new Date()
+  : args.includes("--date") ? new Date(args[args.indexOf("--date") + 1]) : null;
+const sameDay = (cell, day) => {
+  const s = String(cell ?? "").trim();
+  if (!s) return false;
+  const d = /^\d{4}-\d{2}-\d{2}/.test(s) ? new Date(`${s.slice(0, 10)}T12:00:00`) : new Date(s);
+  return !isNaN(d) && d.getFullYear() === day.getFullYear() && d.getMonth() === day.getMonth() && d.getDate() === day.getDate();
+};
 
 const col = (i) => {
   let s = "";
@@ -51,19 +61,19 @@ async function attom(endpoint, a) {
 function clean(addr) {
   return addr
     .replace(/[‐-―−]/g, "-")
-    .replace(/s*[•|]s*/g, ", ")
-    .replace(/^(d+)s*-s*d+/, "$1")
-    .replace(/s+/g, " ")
+    .replace(/\s*[•|]\s*/g, ", ")
+    .replace(/^(\d+)\s*-\s*\d+\b/, "$1")
+    .replace(/\s+/g, " ")
     .trim();
 }
-const noUnit = (addr) => addr.replace(/s*(#|apt.?|unit|ste.?|suite)s*[w-]+s*(?=,)/i, "");
+const noUnit = (addr) => addr.replace(/\s*(#|apt\.?|unit|ste\.?|suite)\s*[\w-]+\s*(?=,)/i, "");
 
 // The repo's own pipeline: Census geocode → ATTOM → OGRIP (Ohio county records).
 const { enrichOneListing } = require("../../src/lib/deed-data/enrich-listings");
 async function pipeline(addr) {
   const r = await enrichOneListing({ address: addr });
   const d = String(r.latestDeedTransferDate || "");
-  return /^d{4}-d{2}-d{2}/.test(d) ? d.slice(0, 10) : "";
+  return /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(0, 10) : "";
 }
 
 async function deedDate(addr) {
@@ -80,7 +90,7 @@ async function deedDate(addr) {
           .map((x) => x.saleTransDate || x.amount?.saleRecDate || x.amount?.salerecdate)
           .filter(Boolean).sort().reverse()[0]) || "";
       }
-      if (/^d{4}-d{2}-d{2}/.test(d)) return d.slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}/.test(d)) return d.slice(0, 10);
     }
     try {
       const d = await pipeline(t);
@@ -108,27 +118,37 @@ async function deedDate(addr) {
     const read = async () =>
       (await sheets.spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `'${tab}'!A:BZ` })).data.values || [];
     const rows = await read();
-    const hdr = rows[0] || [];
-    const dc = hdr.findIndex((h) => /deed transfer date/i.test(h || ""));
-    const ac = hdr.findIndex((h) => /property address/i.test(h || ""));
-    if (dc < 0 || ac < 0) { console.log(`${tab}: no Deed Transfer Date / Property Address column`); continue; }
+    // The header row isn't always row 1 (Tool 1 has notes above it): use the first row naming the deed column.
+    const hi = rows.slice(0, 6).findIndex((r) => (r || []).some((h) => /deed transfer date/i.test(h || "")));
+    const hdr = rows[hi] || [];
+    const find = (re) => hdr.findIndex((h) => re.test(String(h || "").trim()));
+    const dc = find(/^deed transfer date$/i);
+    const ac = find(/^(property )?address$/i);
+    if (hi < 0 || dc < 0 || ac < 0) { console.log(`${tab}: no Deed Transfer Date / Address column`); continue; }
+    const cityC = find(/^city$/i), stateC = find(/^state$/i), zipC = find(/^zip$/i), dateC = find(/^date (found|added)$/i);
+    if (ONLY_DATE && dateC < 0) { console.log(`${tab}: no Date Found column, so --today/--date can't be used`); continue; }
 
     const todo = [];
     rows.forEach((r, i) => {
-      if (i === 0) return;
+      if (i <= hi) return;
       const addr = (r[ac] || "").trim();
-      if (addr && /^\d/.test(addr) && !(r[dc] || "").trim()) todo.push({ row: i + 1, addr });
+      if (!addr || !/^\d/.test(addr) || (r[dc] || "").trim()) return;
+      if (ONLY_DATE && !sameDay(r[dateC], ONLY_DATE)) return;
+      // Address alone ("30 W 2nd St") when City / State / Zip have their own columns
+      const full = addr.includes(",") ? addr
+        : [addr, cityC >= 0 ? r[cityC] : "", [stateC >= 0 ? r[stateC] : "", zipC >= 0 ? r[zipC] : ""].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+      todo.push({ row: i + 1, addr, full });
     });
     const list = todo.slice(0, LIMIT);
     console.log(`\n${tab}: ${todo.length} rows missing a deed date (column ${col(dc)}) — looking up ${list.length}`);
 
     const found = [];
     for (const [k, t] of list.entries()) {
-      const key = t.addr.toLowerCase().replace(/\s+/g, " ");
-      if (!cache.has(key)) { cache.set(key, await deedDate(t.addr)); await sleep(200); }
+      const key = t.full.toLowerCase().replace(/\s+/g, " ");
+      if (!cache.has(key)) { cache.set(key, await deedDate(t.full)); await sleep(200); }
       const d = cache.get(key);
       if (d) found.push({ ...t, date: d });
-      console.log(`  [${k + 1}/${list.length}] row ${t.row} ${d ? "✓ " + d : "✗ none"} :: ${t.addr}`);
+      console.log(`  [${k + 1}/${list.length}] row ${t.row} ${d ? "✓ " + d : "✗ none"} :: ${t.full}`);
     }
 
     if (DRY || !found.length) { console.log(`${tab}: ${found.length} found${DRY ? " — dry run, nothing written" : ""}`); continue; }

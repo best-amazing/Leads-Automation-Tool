@@ -16,7 +16,8 @@
 // Repairs are $50,000 on every deal; ARV, equity, All-In/ARV and the ≤ 86%
 // flag are worked out here. Rows with no seller phone or email are imported
 // marked "contact needed". Each new deal gets its deed transfer date from
-// public records (ATTOM, then Ohio's parcel service). After writing, the tab is re-sorted by highest
+// public records (ATTOM, then Ohio's parcel service). After writing, the tab is grouped by day (oldest
+// first, today at the bottom; each later day under a copy of the header row) and sorted by highest
 // equity, and the day's count against the target of 30 is printed
 // with the deals at ≤ 86%.
 //
@@ -47,6 +48,7 @@ import {
   CONTACT_NEEDED,
   fullDealAddress,
   DAILY_TARGET,
+  dateCell,
   summarizeDay,
   todayEastern,
 } from "./deal-sheet";
@@ -238,24 +240,82 @@ function columnFormats(sheetId: number, startRowIndex: number): sheets_v4.Schema
   ];
 }
 
-/** Formats the data rows and re-sorts them by highest equity (the instructions' ranking). */
+/**
+ * A copy of the header row separating one day's deals from the day before
+ * (a data row never has "Date Added" in column A). The "Deals added <date>"
+ * form was used briefly on 12/22/2026 and is still recognised so it's cleared.
+ */
+const isDayHeading = (r: (string | number)[] | undefined) => {
+  const a = String(r?.[0] ?? "").trim();
+  return a === DEAL_SHEET_HEADERS[0] || /^Deals added \d{4}-\d{2}-\d{2}/.test(a);
+};
+
+/**
+ * Formats the data rows and groups them by day: oldest day first (under the
+ * tab's own header row), each later day (today last) under a copy of the header row, and
+ * each day's deals by highest equity (the instructions' ranking). Asked for on
+ * 12/22/2026 so a day's deals aren't mixed in with earlier days'. The rows are
+ * moved with sortRange, so any colouring the team adds to a row moves with it.
+ */
 async function sortTab(sheets: sheets_v4.Sheets, sheetId: number): Promise<void> {
-  await sheets.spreadsheets.batchUpdate({
-    spreadsheetId: SPREADSHEET_ID!,
-    requestBody: {
-      requests: [
-        ...columnFormats(sheetId, HEADER_ROW + 1),
-        {
-          sortRange: {
-            range: { sheetId, startRowIndex: HEADER_ROW + 1, startColumnIndex: 0, endColumnIndex: DEAL_SHEET_HEADERS.length },
-            sortSpecs: [
-              { dimensionIndex: col("Equity"), sortOrder: "DESCENDING" },
-            ],
-          },
-        },
+  const read = async () =>
+    ((
+      await sheets.spreadsheets.values.get({
+        spreadsheetId: SPREADSHEET_ID!,
+        range: range(`A${HEADER_ROW + 2}:${lastColLetter}`),
+        valueRenderOption: "UNFORMATTED_VALUE",
+      })
+    ).data.values ?? []) as (string | number)[][];
+
+  // 1. Take out the old day headings (bottom up, so the row numbers stay right)
+  const before = await read();
+  const headings = before.map((r, i) => (isDayHeading(r) ? i : -1)).filter((i) => i >= 0).reverse();
+  const start = HEADER_ROW + 1;
+  const requests: sheets_v4.Schema$Request[] = headings.map((i) => ({
+    deleteDimension: { range: { sheetId, dimension: "ROWS", startIndex: start + i, endIndex: start + i + 1 } },
+  }));
+  // 2. Oldest day first (today at the bottom), then highest equity
+  requests.push(...columnFormats(sheetId, start), {
+    sortRange: {
+      range: { sheetId, startRowIndex: start, startColumnIndex: 0, endColumnIndex: DEAL_SHEET_HEADERS.length },
+      sortSpecs: [
+        { dimensionIndex: col("Date Added"), sortOrder: "ASCENDING" },
+        { dimensionIndex: col("Equity"), sortOrder: "DESCENDING" },
       ],
     },
   });
+  await sheets.spreadsheets.batchUpdate({ spreadsheetId: SPREADSHEET_ID!, requestBody: { requests } });
+
+  // 3. A copy of the header row above each later day (bottom up again)
+  const rows = await read();
+  const groups: { at: number; date: string }[] = [];
+  rows.forEach((r, i) => {
+    if (!String(r[col("Address")] ?? "").trim() && !String(r[col("Date Added")] ?? "").trim()) return;
+    const date = dateCell(r[col("Date Added")]) || "no date";
+    if (groups.at(-1)?.date !== date) groups.push({ at: i, date });
+  });
+  const later = groups.slice(1); // the oldest day sits under the tab's own header
+  if (!later.length) return;
+  const insert: sheets_v4.Schema$Request[] = [];
+  const values: sheets_v4.Schema$ValueRange[] = [];
+  for (const [n, g] of [...later].reverse().entries()) {
+    const row = start + g.at;
+    insert.push(
+      { insertDimension: { range: { sheetId, dimension: "ROWS", startIndex: row, endIndex: row + 1 }, inheritFromBefore: false } },
+      {
+        repeatCell: {
+          range: { sheetId, startRowIndex: row, endRowIndex: row + 1, startColumnIndex: 0, endColumnIndex: DEAL_SHEET_HEADERS.length },
+          cell: { userEnteredFormat: { backgroundColor: { red: 0.85, green: 0.92, blue: 0.83 }, textFormat: { bold: true } } },
+          fields: "userEnteredFormat.backgroundColor,userEnteredFormat.textFormat.bold",
+        },
+      },
+    );
+    // Final row number of this header copy: its day's start, plus one for each copy above it
+    const above = later.length - 1 - n;
+    values.push({ range: range(`A${start + g.at + above + 1}`), values: [[...DEAL_SHEET_HEADERS]] });
+  }
+  await sheets.spreadsheets.batchUpdate({ spreadsheetId: SPREADSHEET_ID!, requestBody: { requests: insert } });
+  await sheets.spreadsheets.values.batchUpdate({ spreadsheetId: SPREADSHEET_ID!, requestBody: { valueInputOption: "RAW", data: values } });
 }
 
 function keysOf(address: string, zip: string | undefined, link: string | undefined): string[] {
@@ -282,6 +342,8 @@ async function deedDate(address: string, r: (string | number)[]): Promise<string
 }
 
 const LINK_COLUMNS = ["Zillow Link", "Redfin Link", "Realtor Link", "Propwire Link"] as const;
+const ESTIMATE_COLUMNS = ["Zillow Est", "Redfin Est", "Realtor Est", "Propwire Est"] as const;
+const MATH_COLUMNS = ["ARV", "ARV From", "Equity", "All-In/ARV %", "≤ 86%"] as const;
 
 /**
  * Fills the deed transfer date and the estimate links on deals already in
@@ -317,7 +379,7 @@ async function backfill(file: string | undefined): Promise<void> {
   const updates: sheets_v4.Schema$ValueRange[] = [];
   for (const [i, r] of state.rows.entries()) {
     const address = String(r[col("Address")] ?? "");
-    if (!address) continue;
+    if (!address || isDayHeading(r)) continue;
     const rowNo = HEADER_ROW + 2 + i;
     const filled: string[] = [];
     const set = (h: DealSheetHeader, v: string | undefined) => {
@@ -329,6 +391,23 @@ async function backfill(file: string | undefined): Promise<void> {
     const link = String(r[col("Link")] ?? "") || undefined;
     const match = keysOf(address, String(r[col("Zip")] ?? ""), link).map((k) => byKey.get(k)).find(Boolean);
     if (match) for (const h of LINK_COLUMNS) set(h, match[h]);
+    if (match) {
+      // Estimates the tab doesn't have yet (e.g. Propwire Est from a later estimates run),
+      // then ARV, Equity, All-In/ARV and the ≤ 86% flag worked out again from all of them.
+      const before = filled.length;
+      for (const h of ESTIMATE_COLUMNS) set(h, match[h]);
+      if (filled.length > before) {
+        const sheetRow = Object.fromEntries(DEAL_SHEET_HEADERS.map((h) => [h, String(r[col(h)] ?? "")])) as DealRow;
+        const rebuilt = buildDealSheetRow(sheetRow, String(r[col("Date Added")] ?? ""));
+        for (const h of MATH_COLUMNS) {
+          const v = rebuilt[col(h)];
+          if (String(v) === String(r[col(h)] ?? "")) continue;
+          r[col(h)] = v;
+          updates.push({ range: range(`${colLetter(col(h) + 1)}${rowNo}`), values: [[v]] });
+          filled.push(h);
+        }
+      }
+    }
     if (!String(r[col("Deed Transfer Date")] ?? "").trim()) set("Deed Transfer Date", await deedDate(address, r));
     if (!String(r[col("Realtor Link")] ?? "").trim()) {
       try {
@@ -367,7 +446,7 @@ async function main() {
     const state = await readTab(sheets);
     const sheetId = await ensureTab(sheets, state);
     if (state.rows.length) await sortTab(sheets, sheetId);
-    console.log(`"${TAB}" is ready: ${DEAL_SHEET_HEADERS.length} columns, ${state.rows.length} deal(s) recorded.`);
+    console.log(`"${TAB}" is ready: ${DEAL_SHEET_HEADERS.length} columns, ${state.rows.filter((r) => !isDayHeading(r)).length} deal(s) recorded.`);
     return;
   }
   if (args.includes("--check-cap")) {
@@ -403,7 +482,7 @@ async function main() {
     console.log(
       tab.sheetId === undefined
         ? `The "${TAB}" tab doesn't exist yet${dryRun ? " — it would be created" : " — creating it"}.`
-        : `"${TAB}" tab: ${tab.rows.length} deal(s) already recorded.`,
+        : `"${TAB}" tab: ${tab.rows.filter((r) => !isDayHeading(r)).length} deal(s) already recorded.`,
     );
   } else if (dryRun) {
     console.log("DEALS_SPREADSHEET_ID isn't set: checking the rules and deduping within the file only.");
@@ -414,6 +493,7 @@ async function main() {
 
   const seen = new Set<string>();
   for (const r of tab.rows) {
+    if (isDayHeading(r)) continue;
     const link = String(r[col("Link")] ?? "").trim() || undefined;
     for (const k of keysOf(String(r[col("Address")] ?? ""), String(r[col("Zip")] ?? ""), link)) seen.add(k);
   }
@@ -486,7 +566,7 @@ async function main() {
       requestBody: { values: toAdd },
     });
     await sortTab(sheets, sheetId);
-    console.log(`\n✓ Added ${toAdd.length} deal(s) to "${TAB}" and re-sorted it by highest equity.`);
+    console.log(`\n✓ Added ${toAdd.length} deal(s) to "${TAB}" grouped by day (oldest first, today at the bottom, highest equity within a day).`);
     // Daily counts (PipelineDailyCount), by the deal's source
     for (const r of toAdd) countStat(String(r[col("Source")] || "deals"), "written:deals");
     tab = await readTab(sheets);

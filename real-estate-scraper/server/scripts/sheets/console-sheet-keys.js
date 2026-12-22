@@ -10,7 +10,7 @@
 //   rf:<id>  Redfin          …/home/<id>
 //   z:<id>   Zillow          …/<id>_zpid
 //   rl:<id>  Realtor         …_M<id> (permalink id)
-//   il:<id>  InvestorLift    …/deal/<id> or …/p/<id>
+//   il:<id>  InvestorLift    …/marketplace/deal/<id>, …/p/<id> or …/buy/deals/<id> (new site, 12/2026)
 //   cx:<id>  Crexi           …/properties/<id>/<slug>
 //   cl:<id>  Craigslist      …/<id>.html (post id)
 //   cb:<id>  Coldwell Banker …/lid-<id>
@@ -115,8 +115,8 @@ function sheetKeys(address, zip, url) {
   if (zp) keys.push(`z:${zp[1]}`);
   const rl = u.match(/realtor\.com\/.*_(M[\d-]+)/);
   if (rl) keys.push(`rl:${rl[1]}`);
-  const il = u.match(/investorlift\.com\/marketplace\/(?:deal|p)\/(\d+)/);
-  if (il) keys.push(`il:${il[1]}`);
+  const il = u.match(/investorlift\.com\/(?:marketplace\/(?:deal|p)\/(\d+)|buy\/deals\/([A-Za-z0-9]+))/);
+  if (il) keys.push(`il:${il[1] ?? il[2]}`);
   const cx = u.match(/crexi\.com\/properties\/(\d+)/);
   if (cx) keys.push(`cx:${cx[1]}`);
   const cl = u.match(/craigslist\.org\/.*\/(\d+)\.html/);

@@ -1,33 +1,50 @@
 // scripts/browser-scrape/automated-deal-sourcing/2-scrape/deals-investorlift.js
 // ─────────────────────────────────────────────────────────────────────────────
 // Off-market deals, Stage 1 source (task T4.4): finds multi-unit InvestorLift
-// marketplace deals under $300k in the target markets and writes candidate
-// rows for deals-zillow-checker.js.
+// deals under $300k in the target markets and writes candidate rows for
+// deals-zillow-checker.js.
+//
+// Rewritten 12/22/2026 for InvestorLift's new site (investorlift.com/buy/deals,
+// map search). The old /marketplace API now answers 405.
 //
 // Usage:
-//   1. Open https://investorlift.com/marketplace/ and log in.
+//   1. Open https://investorlift.com/buy/deals and log in.
 //   2. DevTools → Console → paste this whole file → Enter.
 //   3. It's finished when the console prints "[deals-investorlift] Done".
 //      Rows print as a table, are copied to the clipboard as CSV in the
 //      candidates format, and are kept on window.__dealsInvestorLift.
 //
-// InvestorLift hides each deal's street address. Rows carry City, State and
-// ZIP plus the deal link, and Notes say "street address hidden". Revealing an
-// address is an "address request" that InvestorLift sends to the seller as an
-// inquiry from your account, capped at 5 a day. So REVEAL_ADDRESSES is 0: set
-// it to 1–5 only when you want the script to send that many requests for the
-// top-ranked deals. Otherwise press "Get address" on the deals you pick, add
-// the street to the CSV, then run the Zillow checker. Rows without a street
-// come back from the checker as "manual lookup".
+// How it reads deals: /api/buy/viewport/deals, one map box per target state,
+// filtered to duplexes + multifamily under MAX_PRICE, 12 deals a page. Each deal
+// carries the description, city/state/ZIP, beds/baths, the map pin and the
+// seller company, so no per-deal requests are needed.
 //
-// Many wholesalers write the full address at the top of the description;
-// the script takes the street from there when it can, so those rows need no
-// reveal. Notes also carry the map pin (lat, lng) from the list.
+// Street addresses: InvestorLift hides the street ("CLEVELAND, OH 44103").
+// Many wholesalers write it in the description, and the script takes it from
+// there. Once a seller shares an address, the deal itself carries it, so later
+// runs pick it up on their own.
+//
+// Address requests (ADDRESS_REQUESTS, 0–5, turned on 12/22 at the owner's
+// request): for the top-ranked deals that pass every filter and have no
+// street, the script sends InvestorLift's "Request Property Address", the same
+// request as the button on the deal page. Each one goes to the seller from
+// your account. What comes back:
+//   • shared  → the street is read from the deal straight away
+//   • pending → the seller has to share it; it arrives in your InvestorLift
+//               inbox and by email, and a later run picks it up from the deal
+//   • limit / held → InvestorLift's daily cap (or ID verification) was hit;
+//               the script stops sending
+// The request needs InvestorLift's Non-Circumvention Agreement accepted. The
+// script never accepts it for you: if you haven't accepted it on the site
+// yourself, InvestorLift refuses and the script stops and says so.
+// Deals already requested are remembered in this browser (localStorage) and
+// never requested twice. Set PREVIEW_REQUESTS = true to only list the deals it
+// would request, without sending anything.
 //
 // InvestorLift doesn't expose the seller's phone or email to buyers. Seller
-// Name is the dispositions manager and the wholesaler company. Phone and email
-// are filled only when the wholesaler wrote them in the description; otherwise
-// Notes say "contact via InvestorLift". Seller ARV is InvestorLift's arv_estimate.
+// Name is the wholesaler company. Phone and email are filled only when the
+// wholesaler wrote them in the description; otherwise Notes say "contact via
+// InvestorLift". Seller ARV is InvestorLift's arv_estimate.
 // ─────────────────────────────────────────────────────────────────────────────
 (async () => {
   // Some sites silence console.log; borrow a clean console from a hidden iframe.
@@ -43,7 +60,7 @@
   })();
   const T = "[deals-investorlift]";
   if (!/(^|\.)investorlift\.com$/.test(location.hostname)) {
-    out.error(`${T} Open https://investorlift.com/marketplace/, log in, and paste the script there (you're on ${location.hostname}).`);
+    out.error(`${T} Open https://investorlift.com/buy/deals, log in, and paste the script there (you're on ${location.hostname}).`);
     return;
   }
 
@@ -51,12 +68,26 @@
   const MIN_PRICE = 10_000;
   const MIN_BEDS = 3;
   const LOOKBACK_DAYS = 60;
-  const MAX_DETAILS = 150; // detail requests per run, best-ranked deals first
-  const REVEAL_ADDRESSES = 0; // 0–5. Each one sends the seller an address request. See the header.
+  const ADDRESS_REQUESTS = 5; // 0–5 a run. Each one sends the seller an address request. See the header.
+  const PREVIEW_REQUESTS = false; // true: list the deals it would request, send nothing
+  const MAX_PAGES_PER_AREA = 40; // 12 deals a page
   const DELAY_MS = [800, 1600];
-  const REQUEST_TIMEOUT_MS = 60_000; // the list response is ~17 MB
-  const API = "/marketplace/api/customer/api/properties";
-  const INQUIRY = "/marketplace/api/customer/api/inquiry";
+  const REQUEST_TIMEOUT_MS = 30_000;
+  const LIST = "/api/buy/viewport/deals";
+  const PREVIEW = "/api/deal-preview";
+  const INQUIRY = "/api/inquiry";
+  const REQUESTED_KEY = "__deals_investorlift_address_requests"; // localStorage: { dealId: "YYYY-MM-DD" }
+
+  // One map box per target state: [name, ne_lat, ne_lng, sw_lat, sw_lng]. Boxes overlap; deals are de-duplicated.
+  const AREAS = [
+    ["Ohio", 42.33, -80.52, 38.4, -84.82],
+    ["Michigan", 45.9, -82.1, 41.69, -87.0],
+    ["Indiana", 41.77, -84.78, 37.77, -88.1],
+    ["Kentucky", 39.15, -81.96, 36.5, -89.57],
+    ["Western Pennsylvania", 42.27, -77.5, 39.72, -80.52],
+    ["Wisconsin", 47.1, -86.8, 42.49, -92.9],
+    ["Iowa", 43.5, -90.14, 40.37, -96.64],
+  ];
 
   // deal-rules.ts MARKETS: [state, ZIP prefixes or null for any, ranking group]
   const MARKETS = [
@@ -69,12 +100,6 @@
     return state === "OH" && /^columbus$/i.test(city) ? 1 : m[2];
   };
 
-  // property_type_id from /api/customer/api/dictionaries. 5 = multi-family;
-  // the house types are kept only when the title or description says duplex etc.
-  const MULTI_FAMILY = 5;
-  const HOUSE_TYPES = new Set([1, 2, 3, 8]);
-  const STATUS_AVAILABLE = 2;
-
   const CANDIDATE_COLUMNS = [
     "Source", "Address", "City", "State", "Zip", "Seller Name", "Seller Phone", "Seller Email",
     "Property Type", "Units", "Beds", "Baths", "Asking Price", "Agreed Price", "Seller ARV", "Link", "Notes",
@@ -84,6 +109,8 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const pause = () => sleep(DELAY_MS[0] + Math.random() * (DELAY_MS[1] - DELAY_MS[0]));
   const num = (s) => { const n = Number(String(s ?? "").replace(/[$,\s]/g, "")); return Number.isFinite(n) && n > 0 ? n : undefined; };
+  const today = () => new Date().toISOString().slice(0, 10);
+  const titleCase = (s) => String(s ?? "").toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
   // Block tags become spaces first, or "<p>Toledo, OH</p><p>924 Marmion Ave" reads as "OH924 Marmion".
   const htmlText = (s) => new DOMParser().parseFromString(String(s ?? "").replace(/<\/?(?:p|br|div|li|ul|ol|h\d|tr|td)\b[^>]*>/gi, " "), "text/html").body.textContent.replace(/\s+/g, " ").trim();
   const PHONE_RE = /(?:\+?1[\s.-]?)?\(?\b([2-9]\d{2})\)?[\s.-]?(\d{3})[\s.-]?(\d{4})\b/;
@@ -118,7 +145,8 @@
   function ownText(html) {
     const noLinks = String(html ?? "").replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, " ");
     const text = htmlText(noLinks);
-    const comps = text.search(/\b(?:comps?|comparables?|comparable sales|recent(?:ly)? sold|sold comps|nearby sales)\b/i);
+    // Also cut at cross-sells ("Other 2 Duplexes for sale as well! 2536 Indianapolis Ave …"), which name other properties.
+    const comps = text.search(/\b(?:comps?|comparables?|comparable sales|recent(?:ly)? sold|sold comps|nearby sales)\b|\bother\b[^.!?]{0,40}\b(?:for sale|available)\b|\balso (?:for sale|available)\b|\bmore (?:deals|properties)\b|\bcheck out our\b/i);
     return comps > 0 ? text.slice(0, comps) : text;
   }
   /**
@@ -142,19 +170,11 @@
     }
     return { street: "", masked: false };
   }
-
-  /** First value under a key matching `re`, searched a few levels deep. */
-  function findField(obj, re, depth = 3) {
-    if (!obj || typeof obj !== "object" || depth < 0) return undefined;
-    for (const [k, v] of Object.entries(obj)) {
-      if (re.test(k) && v != null && v !== "" && typeof v !== "object") return v;
-    }
-    for (const v of Object.values(obj)) {
-      const hit = findField(v, re, depth - 1);
-      if (hit !== undefined) return hit;
-    }
-    return undefined;
-  }
+  /** The street from InvestorLift's own address field, once the seller has shared it ("924 MARMION AVE, TOLEDO, OH 43607"). */
+  const sharedStreet = (p) => {
+    const first = String(p?.address ?? "").split(",")[0].trim();
+    return /^\d+[A-Za-z]?\s+\S/.test(first) ? titleCase(first) : "";
+  };
 
   class SessionError extends Error {}
   async function request(url, init = {}) {
@@ -162,28 +182,37 @@
     const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
     try {
       const res = await fetch(url, { credentials: "include", signal: ctrl.signal, ...init });
-      if (res.status === 401 || res.status === 403) throw new SessionError("InvestorLift refused the request. Log in at https://investorlift.com/marketplace/ in this tab, then run again.");
-      if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+      if (res.status === 401) throw new SessionError("InvestorLift says you're not logged in. Log in at https://investorlift.com/buy/deals in this tab, then run again.");
       return res;
     } catch (err) {
-      if (err.name === "AbortError") throw new Error(`no answer after ${REQUEST_TIMEOUT_MS / 1000}s for ${url}`);
+      if (err.name === "AbortError") throw new Error(`no answer after ${REQUEST_TIMEOUT_MS / 1000}s for ${url.split("?")[0]}`);
       throw err;
     } finally {
       clearTimeout(timer);
     }
   }
-  const getJson = async (url) => (await request(url)).json();
+  const getJson = async (url) => {
+    const res = await request(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url.split("?")[0]}`);
+    return res.json();
+  };
+
+  const requested = (() => { try { return JSON.parse(localStorage.getItem(REQUESTED_KEY) || "{}"); } catch { return {}; } })();
+  const remember = (id) => { requested[id] = today(); try { localStorage.setItem(REQUESTED_KEY, JSON.stringify(requested)); } catch {} };
 
   // @skiplist-start — generated by `npm run console:skiplists`; don't edit by hand
-  // Listings already in "Automated Deal Sourcing" (2026-12-22 17:53 UTC) — skipped
+  // Listings already in "Automated Deal Sourcing" (2026-12-22 20:06 UTC) — skipped
   const SKIP_KEYS = new Set([
-    "a:10608 parkview|44104", "a:121 fairfield|49079", "a:13612 gainsboro|44112", "a:1586 glenmont|44118", "a:1924 chestnut|40203", "a:2224 80th|44103", "a:2244 89th|44106", "a:3890 144th|44128",
-    "a:423 oak|43605", "a:4360 ingleside|44128", "a:518 9th|15084", "a:6334 tuxedo|48204", "a:642 162nd|44110", "a:846 babbitt|44123", "a:859 wright|45158", "c:10608 parkview|cleveland",
-    "c:121 fairfield|paw paw", "c:13612 gainsboro|east cleveland", "c:1586 glenmont|east cleveland", "c:1924 chestnut|louisville", "c:2224 80th|cleveland", "c:2244 89th|cleveland", "c:3890 144th|cleveland", "c:423 oak|toledo",
-    "c:4360 ingleside|cleveland", "c:518 9th|tarentum", "c:6334 tuxedo|detroit", "c:642 162nd|cleveland", "c:846 babbitt|euclid", "c:859 wright|newtonville", "d:10608 parkview ave|44104", "d:121 fairfield dr|49079",
-    "d:13612 gainsboro ave|44112", "d:1586 glenmont rd|44118", "d:1924 w chestnut st|40203", "d:2224 e 80th st|44103", "d:2244 e 89th st|44106", "d:3890 e 144th st|44128", "d:423 oak st|43605", "d:4360 ingleside rd|44128",
-    "d:518 e 9th ave|15084", "d:6334 tuxedo|48204", "d:642 e 162nd st|44110", "d:846 babbitt rd|44123", "d:859 wright st|45158", "d:918|44103", "il:345942", "il:346128",
-    "il:349623", "il:349822", "il:351707", "il:353045", "il:354599", "il:354719", "il:354835", "il:355179",
+    "a:1010 lincoln|48858", "a:1012 lincoln|48858", "a:10608 parkview|44104", "a:1201 washington|46601", "a:121 fairfield|49079", "a:13612 gainsboro|44112", "a:1586 glenmont|44118", "a:1924 chestnut|40203",
+    "a:221 monroe|48708", "a:2224 80th|44103", "a:2244 89th|44106", "a:318 3rd|46808", "a:3890 144th|44128", "a:423 oak|43605", "a:427 9th|46016", "a:4360 ingleside|44128",
+    "a:518 9th|15084", "a:6334 tuxedo|48204", "a:642 162nd|44110", "a:720 stclair|48446", "a:846 babbitt|44123", "a:859 wright|45158", "c:1010 lincoln|mount pleasant", "c:1012 lincoln|mount pleasant",
+    "c:10608 parkview|cleveland", "c:1201 washington|south bend", "c:121 fairfield|paw paw", "c:13612 gainsboro|east cleveland", "c:1586 glenmont|east cleveland", "c:1924 chestnut|louisville", "c:221 monroe|bay city", "c:2224 80th|cleveland",
+    "c:2244 89th|cleveland", "c:318 3rd|fort wayne", "c:3890 144th|cleveland", "c:423 oak|toledo", "c:427 9th|anderson", "c:4360 ingleside|cleveland", "c:518 9th|tarentum", "c:6334 tuxedo|detroit",
+    "c:642 162nd|cleveland", "c:720 stclair|lapeer", "c:846 babbitt|euclid", "c:859 wright|newtonville", "d:1010 1012 e lincoln st|48858", "d:10608 parkview ave|44104", "d:1201 w washington st|46601", "d:121 fairfield dr|49079",
+    "d:13612 gainsboro ave|44112", "d:1586 glenmont rd|44118", "d:1924 w chestnut st|40203", "d:221 n monroe st|48708", "d:2224 e 80th st|44103", "d:2244 e 89th st|44106", "d:318 w 3rd st|46808", "d:3890 e 144th st|44128",
+    "d:423 oak st|43605", "d:427 w 9th st|46016", "d:4360 ingleside rd|44128", "d:518 e 9th ave|15084", "d:6334 tuxedo|48204", "d:642 e 162nd st|44110", "d:720 stclair st|48446", "d:846 babbitt rd|44123",
+    "d:859 wright st|45158", "d:918|44103", "il:345942", "il:346128", "il:349623", "il:349822", "il:351707", "il:353045",
+    "il:354599", "il:354719", "il:354835", "il:355179",
   ]);
   const sheetKeys = function sheetKeys(address, zip, url) {
     const keys = [];
@@ -285,8 +314,8 @@
     if (zp) keys.push(`z:${zp[1]}`);
     const rl = u.match(/realtor\.com\/.*_(M[\d-]+)/);
     if (rl) keys.push(`rl:${rl[1]}`);
-    const il = u.match(/investorlift\.com\/marketplace\/(?:deal|p)\/(\d+)/);
-    if (il) keys.push(`il:${il[1]}`);
+    const il = u.match(/investorlift\.com\/(?:marketplace\/(?:deal|p)\/(\d+)|buy\/deals\/([A-Za-z0-9]+))/);
+    if (il) keys.push(`il:${il[1] ?? il[2]}`);
     const cx = u.match(/crexi\.com\/properties\/(\d+)/);
     if (cx) keys.push(`cx:${cx[1]}`);
     const cl = u.match(/craigslist\.org\/.*\/(\d+)\.html/);
@@ -316,143 +345,185 @@
   // @skiplist-end
 
   // ── list ───────────────────────────────────────────────────────────────────
-  out.log(`%c${T} Downloading the marketplace list (~17 MB, can take a minute)…`, "font-weight:bold");
-  let list;
+  const deals = new Map();
   try {
-    list = await getJson(API);
+    for (const [name, neLat, neLng, swLat, swLng] of AREAS) {
+      let total = 0;
+      for (let page = 1; page <= MAX_PAGES_PER_AREA; page++) {
+        const q = new URLSearchParams({ ne_lat: neLat, ne_lng: neLng, sw_lat: swLat, sw_lng: swLng });
+        q.append("property_type", "duplexes");
+        q.append("property_type", "multifamily");
+        q.set("asking_price_max", String(MAX_PRICE));
+        if (page > 1) q.set("page", String(page));
+        const j = await getJson(`${LIST}?${q}`);
+        await pause();
+        total = j.totalCount ?? total;
+        const batch = Array.isArray(j.deals) ? j.deals : [];
+        for (const d of batch) if (d?.id && !deals.has(d.id)) deals.set(d.id, d);
+        if (!batch.length || page * 12 >= total) break;
+      }
+      out.log(`${T} ${name}: ${total} multi-unit deal(s) under $${MAX_PRICE.toLocaleString()}`);
+    }
   } catch (err) {
     out.error(`${T} ${err.message}`);
-    return;
+    if (err instanceof SessionError || !deals.size) return;
   }
-  const cols = list.columns ?? [];
-  const deals = Array.isArray(list.data?.[0])
-    ? list.data.map((r) => Object.fromEntries(cols.map((c, i) => [c, r[i]])))
-    : list.data ?? [];
-  out.log(`${T} ${deals.length.toLocaleString()} deal(s) on the marketplace`);
+  out.log(`${T} ${deals.size} deal(s) in all the boxes`);
 
+  // ── filter ─────────────────────────────────────────────────────────────────
   const cutoff = new Date(Date.now() - LOOKBACK_DAYS * 86_400_000);
   const rejected = {};
   const reject = (why) => { rejected[why] = (rejected[why] ?? 0) + 1; };
   const candidates = [];
-  for (const d of deals) {
-    const state = String(d.state_code ?? "").toUpperCase();
-    const zip = String(d.zip ?? "").slice(0, 5);
-    const city = String(d.city ?? "").trim();
+  for (const d of deals.values()) {
+    const p = d.property ?? {};
+    const state = String(p.state ?? "").toUpperCase();
+    const zip = String(p.zip ?? "").slice(0, 5);
+    const city = titleCase(p.city);
     const group = marketGroup(state, zip, city);
     if (!group) continue; // outside the target markets, not counted
-    if (d.status_index !== STATUS_AVAILABLE) { reject("not available"); continue; }
-    const multi = d.property_type_id === MULTI_FAMILY;
-    const titleUnits = unitsOf(String(d.title ?? ""));
-    if (!multi && !(HOUSE_TYPES.has(d.property_type_id) && titleUnits)) { reject("not multi-unit"); continue; }
-    const price = num(d.price);
+    if (String(d.status ?? "").toLowerCase() !== "available") { reject("not available"); continue; }
+    const text = htmlText(d.description);
+    const typeId = String(p.propertyTypeId ?? "");
+    const units = unitsOf(`${d.title ?? ""} ${text}`) || (/multi|duplex/i.test(typeId) ? 2 : 0);
+    if (!units) { reject("not multi-unit"); continue; }
+    if (/\b(auction|foreclosure|bank[- ]owned|reo property|sheriff sale|tax sale)\b/i.test(text)) { reject("auction / bank-owned"); continue; }
+    const price = num(d.asking_price);
     if (price == null || price > MAX_PRICE || price < MIN_PRICE) { reject("price out of range"); continue; }
-    const beds = num(d.bedrooms);
+    const attrs = p.propertyAttributes ?? {};
+    const beds = num(attrs.beds);
     if (beds != null && beds < MIN_BEDS) { reject("under 3 beds"); continue; }
-    const published = d.published_at ? new Date(String(d.published_at).replace(" ", "T")) : null;
+    const published = d.published_at ? new Date(d.published_at) : null;
     if (published && published < cutoff) { reject(`older than ${LOOKBACK_DAYS} days`); continue; }
-    const url = `https://investorlift.com/marketplace/deal/${d.id}`;
+    const url = `https://investorlift.com/buy/deals/${d.id}`;
     if (alreadyInSheet("", zip, url)) { reject("already in deals tab"); continue; }
-    candidates.push({ id: d.id, url, state, zip, city, county: d.county ?? "", group, price, beds, baths: num(d.bathrooms), title: String(d.title ?? ""), titleUnits, published, arv: num(d.arv_estimate), lat: d.latitude, lng: d.longitude });
+    const shared = sharedStreet(p);
+    const own = shared ? { street: shared, masked: false } : streetOf(d.description, d.title, city);
+    if (own.street && alreadyInSheet(`${own.street}, ${city}, ${state} ${zip}`, zip, url)) { reject("already in deals tab"); continue; }
+    const fullBaths = num(attrs.baths);
+    candidates.push({
+      d, id: d.id, url, state, zip, city, group, price, beds, units, text,
+      baths: fullBaths != null ? fullBaths + (Number(attrs.half_baths) || 0) / 2 : undefined,
+      street: own.street, streetFrom: shared ? "shared by the seller" : own.street ? "description" : "", masked: own.masked,
+      published, arv: num(d.arv_estimate), lat: p.latitude, lng: p.longitude,
+    });
+  }
+  // A street read from the descriptions of several different deals is a wholesaler's cross-sell or office
+  // address, not the deal's own: drop it (streets the seller shared through InvestorLift are kept).
+  const streetCount = {};
+  for (const c of candidates) if (c.streetFrom === "description") streetCount[c.street.toLowerCase()] = (streetCount[c.street.toLowerCase()] ?? 0) + 1;
+  for (const c of candidates) {
+    if (c.streetFrom === "description" && streetCount[c.street.toLowerCase()] > 1) { c.street = ""; c.streetFrom = ""; c.sharedStreetDropped = true; }
   }
   // Market priority first, then newest.
   candidates.sort((a, b) => a.group - b.group || (b.published ?? 0) - (a.published ?? 0));
-  out.log(`${T} ${candidates.length} multi-unit deal(s) in the target markets under $${MAX_PRICE.toLocaleString()}. Reading details for up to ${MAX_DETAILS}…`);
+  out.log(`${T} ${candidates.length} multi-unit deal(s) in the target markets under $${MAX_PRICE.toLocaleString()} (${candidates.filter((c) => c.street).length} with a street)`);
 
-  // ── details ────────────────────────────────────────────────────────────────
-  const rows = [];
-  let reveals = 0;
-  for (let i = 0; i < candidates.length && i < MAX_DETAILS; i++) {
-    const c = candidates[i];
-    let d;
-    try {
-      d = await getJson(`${API}/${c.id}`);
-      d = d?.data ?? d;
-    } catch (err) {
-      out.warn(`${T} detail failed (${c.url}): ${err.message}`);
-      if (err instanceof SessionError) break;
-      reject("detail failed");
-      continue;
-    } finally {
-      if ((i + 1) % 10 === 0) out.log(`${T} details ${i + 1}/${Math.min(candidates.length, MAX_DETAILS)}, ${rows.length} kept`);
-      await pause();
-    }
-    const description = htmlText(d.description);
-    const text = `${d.title ?? c.title} ${description}`;
-    if (/\b(auction|foreclosure|bank[- ]owned|reo property|sheriff sale|tax sale)\b/i.test(text)) { reject("auction / bank-owned"); continue; }
-    if (/\b(mobile home|manufactured home|condo)\b/i.test(c.title)) { reject("property type"); continue; }
-    const units = num(findField(d, /^(units?|number_of_units|units_count|unit_count)$/i)) ?? (unitsOf(text) || c.titleUnits || 2);
-    const beds = num(d.bedrooms) ?? c.beds;
-    if (beds != null && beds < MIN_BEDS) { reject("under 3 beds"); continue; }
-    const full = num(d.bathrooms) ?? c.baths;
-    const baths = full != null ? full + (Number(d.half_bathrooms) || 0) / 2 : undefined;
-
-    const manager = d.dispositions_manager?.name ?? "";
-    const company = String(d.account?.title ?? "").replace(/\s*\(\d+\)\s*$/, "");
-    const sellerName = manager && company ? `${manager} (${company})` : manager || company;
-    const arv = num(d.arv_estimate) ?? c.arv;
-    // Some wholesalers put their own phone/email in the description.
-    const phone = phoneOf(description);
-    const email = emailOf(description);
-
-    const own = streetOf(d.description, d.title ?? c.title, c.city);
-    let street = own.street;
-    const streetFrom = street ? "description" : "";
-    if (!street && reveals < Math.min(REVEAL_ADDRESSES, 5)) {
+  // ── address requests ───────────────────────────────────────────────────────
+  const requestNotes = new Map();
+  const toRequest = candidates.filter((c) => !c.street && !requested[c.id]).slice(0, Math.max(0, Math.min(ADDRESS_REQUESTS, 5)));
+  if (toRequest.length && PREVIEW_REQUESTS) {
+    out.log(`%c${T} PREVIEW: would send ${toRequest.length} address request(s) (nothing sent):`, "font-weight:bold");
+    out.table(toRequest.map((c) => ({ City: c.city, State: c.state, Zip: c.zip, Price: c.price, Units: c.units, Beds: c.beds, Seller: c.d.seller?.name ?? "", Link: c.url })));
+    window.__dealsInvestorLiftRequestPreview = toRequest.map((c) => ({ id: c.id, city: c.city, state: c.state, zip: c.zip, price: c.price, units: c.units, beds: c.beds, seller: c.d.seller?.name ?? "", url: c.url }));
+    for (const c of toRequest) requestNotes.set(c.id, "address request planned (preview, not sent)");
+  } else if (toRequest.length) {
+    out.log(`%c${T} Sending ${toRequest.length} address request(s)…`, "font-weight:bold");
+    for (const c of toRequest) {
+      let res, body = "", data = null;
       try {
-        const res = await request(INQUIRY, {
+        res = await request(INQUIRY, {
           method: "POST",
-          headers: { "Content-Type": "text/plain;charset=UTF-8" },
-          body: JSON.stringify({ property_id: String(c.id), type: "address_request" }),
+          headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8", Accept: "application/json" },
+          // The deal page's own request. accept_agreement is never sent: the agreement is yours to accept on the site.
+          body: new URLSearchParams({ deal_id: c.id, type: "address_request", message: "Request for property address", intent: "createInquiry" }).toString(),
         });
-        const txt = (await res.text()).trim().replace(/^"|"$/g, "");
-        if (/daily address request limit/i.test(txt)) { out.warn(`${T} Daily address-request limit reached.`); reveals = 5; }
-        else if (txt && !txt.startsWith("{")) { street = txt.split(",")[0].trim(); reveals++; }
+        body = await res.text();
+        try { data = JSON.parse(body); } catch {}
       } catch (err) {
-        out.warn(`${T} address request failed (${c.url}): ${err.message}`);
+        out.error(`${T} address request failed (${c.url}): ${err.message}. No more requests this run.`);
+        break;
+      } finally {
+        await pause();
+      }
+      const has = (key) => data && JSON.stringify(data).includes(`"${key}"`);
+      const reason = JSON.stringify(data ?? {}).match(/"reason":"([^"]+)"/)?.[1] ?? "";
+      if (!res.ok || !data) {
+        const why = /onboarding/i.test(body) ? "InvestorLift wants your account's onboarding finished first (open investorlift.com and complete the setup steps it shows), then run again"
+          : /agreement|circumvent/i.test(body) ?"accept InvestorLift's Non-Circumvention Agreement yourself (press \"Get address\" on any deal once), then run again" : `InvestorLift answered HTTP ${res.status}: ${body.replace(/\s+/g, " ").slice(0, 160)}`;
+        out.error(`${T} Address request not accepted (${c.url}): ${why}. No more requests this run.`);
+        break;
+      }
+      if (reason === "daily_address_request_limit") {
+        out.warn(`${T} InvestorLift's daily address-request limit is reached. No more requests this run.`);
+        break;
+      }
+      remember(c.id);
+      if (has("addressHeld")) {
+        requestNotes.set(c.id, `address request held ${today()}: InvestorLift wants ID verification for more addresses today`);
+        out.warn(`${T} ${c.url}: held (InvestorLift's limit for new accounts; verify your ID on InvestorLift for more). No more requests this run.`);
+        break;
+      }
+      if (has("addressShared")) {
+        try {
+          const fresh = await getJson(`${PREVIEW}?dealId=${encodeURIComponent(c.id)}`);
+          c.street = sharedStreet(fresh?.property ?? fresh?.deal?.property);
+          if (c.street) c.streetFrom = "shared by the seller";
+        } catch (err) {
+          out.warn(`${T} couldn't re-read ${c.url}: ${err.message}`);
+        }
+        requestNotes.set(c.id, c.street ? `address shared on request ${today()}` : `address shared on request ${today()}: open the deal to read it`);
+        out.log(`%c${T} ${c.url}: shared${c.street ? ` → ${c.street}` : ""}`, "color:green");
+      } else {
+        requestNotes.set(c.id, `address requested ${today()}: the seller has to share it (InvestorLift inbox + email)`);
+        out.log(`${T} ${c.url}: requested, waiting for the seller`);
       }
     }
-    if (street && alreadyInSheet(`${street}, ${c.city}, ${c.state} ${c.zip}`, c.zip, c.url)) { reject("already in deals tab"); continue; }
+  }
 
+  // ── rows ───────────────────────────────────────────────────────────────────
+  const rows = [];
+  for (const c of candidates) {
+    const d = c.d;
+    const phone = phoneOf(c.text);
+    const email = emailOf(c.text);
     const notes = [
       `InvestorLift deal ${c.id}${c.published ? `, published ${c.published.toISOString().slice(0, 10)}` : ""}`,
-      !street && own.masked && "street number masked by the seller in the description",
-      !street && "street address hidden: press \"Get address\" on the deal page (5 a day)",
-      streetFrom && "street from the deal description",
+      c.streetFrom && (c.streetFrom === "description" ? "street from the deal description" : `street ${c.streetFrom}`),
+      c.sharedStreetDropped && "the description names a street that other deals name too (a cross-sell), so it wasn't used",
+      !c.street && c.masked && "street number masked by the seller in the description",
+      !c.street && (requestNotes.get(c.id) ?? (requested[c.id] ? `address requested ${requested[c.id]}, not shared yet` : "street address hidden: press \"Get address\" on the deal page")),
       !phone && !email && "contact via InvestorLift (no phone/email shown)",
       c.lat && c.lng && `pin ${Number(c.lat).toFixed(5)},${Number(c.lng).toFixed(5)}`,
-      d.condition?.title && `condition: ${d.condition.title}`,
-      c.county,
-      (d.title ?? c.title).slice(0, 90),
+      d.condition && `condition: ${String(d.condition).toLowerCase().replace(/_/g, " ")}`,
     ].filter(Boolean).join("; ");
-
     rows.push({
       Source: "InvestorLift",
-      Address: street,
+      Address: c.street,
       City: c.city,
       State: c.state,
       Zip: c.zip,
-      "Seller Name": sellerName,
+      "Seller Name": d.seller?.name ?? "",
       "Seller Phone": phone,
       "Seller Email": email,
-      "Property Type": typeOf(units),
-      Units: String(units),
-      Beds: beds != null ? String(beds) : "",
-      Baths: baths != null ? String(baths) : "",
-      "Asking Price": String(num(d.price) ?? c.price),
+      "Property Type": typeOf(c.units),
+      Units: String(c.units),
+      Beds: c.beds != null ? String(c.beds) : "",
+      Baths: c.baths != null ? String(c.baths) : "",
+      "Asking Price": String(c.price),
       "Agreed Price": "",
-      "Seller ARV": arv ? String(arv) : "",
+      "Seller ARV": c.arv ? String(c.arv) : "",
       Link: c.url,
       Notes: notes,
     });
-    markSeen(street ? `${street}, ${c.city}, ${c.state} ${c.zip}` : "", c.zip, c.url);
+    markSeen(c.street ? `${c.street}, ${c.city}, ${c.state} ${c.zip}` : "", c.zip, c.url);
   }
 
   window.__dealsInvestorLift = rows;
-  out.log(`%c${T} Done: ${rows.length} candidate(s).`, "color:green;font-weight:bold");
+  out.log(`%c${T} Done: ${rows.length} candidate(s), ${rows.filter((r) => r.Address).length} with a street.`, "color:green;font-weight:bold");
   if (Object.keys(rejected).length) out.log(`${T} Skipped:`, rejected);
-  if (candidates.length > MAX_DETAILS) out.log(`${T} ${candidates.length - MAX_DETAILS} more deal(s) weren't read. Raise MAX_DETAILS to include them.`);
   if (!rows.length) return;
-  out.table(rows.map((r) => ({ City: r.City, State: r.State, Zip: r.Zip, Price: r["Asking Price"], ARV: r["Seller ARV"], Units: r.Units, Beds: r.Beds, Seller: r["Seller Name"], Phone: r["Seller Phone"], Link: r.Link })));
+  out.table(rows.map((r) => ({ Address: r.Address, City: r.City, State: r.State, Zip: r.Zip, Price: r["Asking Price"], Units: r.Units, Beds: r.Beds, Seller: r["Seller Name"], Link: r.Link })));
 
   const cell = (v) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const csv = [CANDIDATE_COLUMNS.join(","), ...rows.map((r) => CANDIDATE_COLUMNS.map((c) => cell(r[c])).join(","))].join("\n");

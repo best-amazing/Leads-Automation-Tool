@@ -82,7 +82,7 @@ async function dealsTabKeys(sheets: any): Promise<{ title: string; keys: string[
   const keys = new Set<string>();
   let rows = 0;
   for (const r of body) {
-    if (!r[addrCol]) continue;
+    if (!r[addrCol] || r[addrCol] === "Address") continue; // skip the header copies between days
     rows++;
     for (const k of sheetKeys(r[addrCol], zipCol >= 0 ? r[zipCol] : undefined, linkCol >= 0 ? r[linkCol] : undefined)) keys.add(k);
   }

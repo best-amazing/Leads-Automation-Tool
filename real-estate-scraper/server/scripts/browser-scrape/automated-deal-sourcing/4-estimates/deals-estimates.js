@@ -29,7 +29,7 @@
 (async () => {
   const INPUT = `
 `;
-  const DELAY_MS = /(^|\.)propwire\.com$/.test(location.hostname) ? [6000, 10000] : [2500, 5000]; // pause between requests (Propwire returns 429 "Too Many Attempts" quickly)
+  const DELAY_MS = /(^|\.)propwire\.com$/.test(location.hostname) ? [15000, 25000] : [2500, 5000]; // pause between requests (Propwire returns 429 "Too Many Attempts" after ~3 lookups 6–10 s apart)
 
   const out = (() => {
     try {

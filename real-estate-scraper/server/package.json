@@ -66,7 +66,7 @@
     "test:dedupe": "ts-node --transpile-only src/scrapers/property-purchase-research/tests/address-dedupe.test.ts",
     "check:queue": "ts-node --transpile-only scripts/checks/queue-smoke.ts",
     "session:facebook": "ts-node --transpile-only scripts/sessions/build-fb-session.ts",
-    "sheet:backfill-deeds": "node scripts/sheets/backfill-deeds-by-gid.js",
+    "sheet:backfill-deeds": "node -r ./polyfill-file.js -r ts-node/register scripts/sheets/backfill-deeds-by-gid.js",
     "sheet:backfill-schools": "ts-node --transpile-only scripts/sheets/backfill-sheet-schools-from-redfin.ts",
     "console:parse-table": "ts-node --transpile-only scripts/sheets/parse-table-to-csv.ts",
     "diagnose:inventory": "ts-node --transpile-only scripts/checks/diagnose-inventory.ts",
