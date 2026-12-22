@@ -9,6 +9,8 @@
 //   realtor.com  → "Realtor Est"   (the estimate Realtor.com marks as best)
 //   propwire.com → "Propwire Est"  (Propwire's estimated value; log in first)
 // and the home's page on that site in "Redfin Link" / "Realtor Link" / "Propwire Link".
+// On Redfin it also fills "Zillow HS Rating" from Redfin's high school rating
+// when Zillow had none (noted in Check Notes).
 //
 // Like the Zillow checker it tries the address as written, then the duplex
 // forms ("798-800 X" → 798, 800; "#1/2" → #1, #2, Unit 1…). Only rows whose
@@ -151,7 +153,28 @@
     const q = new URLSearchParams({ propertyId: String(info.propertyId ?? propertyId), accessLevel: "1", ...(info.listingId ? { listingId: String(info.listingId) } : {}) });
     const avm = (await getJson(`/stingray/api/home/details/avm?${q}`)).payload ?? {};
     const value = money(avm.predictedValue ?? avm.sectionPreviewText?.match(/\$[\d,]+/)?.[0]);
-    return { value, url: `https://www.redfin.com${row.url}`, matched: `${row.name}, ${row.subName ?? ""}`, note: value ? "" : "no Redfin Estimate" };
+    // High school rating, used when Zillow's school list was missing
+    let hsRating = "";
+    try {
+      await pause();
+      const btf = (await getJson(`/stingray/api/home/details/belowTheFold?${q}`)).payload ?? {};
+      hsRating = redfinHighSchoolRating(btf.schoolsAndDistrictsInfo);
+    } catch (err) {
+      out.warn(`${T} schools for ${address}: ${err.message}`);
+    }
+    return { value, hsRating, url: `https://www.redfin.com${row.url}`, matched: `${row.name}, ${row.subName ?? ""}`, note: value ? "" : "no Redfin Estimate" };
+  }
+  /** Best GreatSchools rating among the assigned schools that teach grade 9+, as "7/10" ("" if none). */
+  function redfinHighSchoolRating(info) {
+    const schools = info?.servingThisHomeSchools?.length ? info.servingThisHomeSchools : info?.schoolsToShowOnDP ?? [];
+    const ratings = schools
+      .filter((sc) => {
+        const [lo, hi] = String(sc.gradeRanges ?? "").toUpperCase().replace(/PREK|PK|K/g, "0").split("-").map(Number);
+        return (Number.isNaN(hi) ? lo : hi) >= 9;
+      })
+      .map((sc) => Number(sc.greatSchoolsRating))
+      .filter((n) => n > 0);
+    return ratings.length ? `${Math.max(...ratings)}/10` : "";
   }
 
   // ── Realtor.com ───────────────────────────────────────────────────────────
@@ -282,7 +305,8 @@
     out.error(`${T} No deals in INPUT — paste the TSV the Zillow checker copied (with its header row) between the backticks.`);
     return;
   }
-  const todo = rows.filter((r) => (r["Check Result"] ?? "pass") === "pass" && !r[COLUMN]);
+  // On Redfin, rows without a Zillow high school rating are looked up too (for Redfin's rating).
+  const todo = rows.filter((r) => (r["Check Result"] ?? "pass") === "pass" && (!r[COLUMN] || (SITE === "redfin" && !r["Zillow HS Rating"])));
   out.log(`%c${T} Filling "${COLUMN}" for ${todo.length} of ${rows.length} deal(s) (only "pass" rows without one)…`, "font-weight:bold");
 
   const lookup = { redfin, realtor, propwire }[SITE];
@@ -302,7 +326,12 @@
       found = { note: `error: ${err.message}` };
     }
     const note = !found ? `${SITE}: not found` : found.value ? "" : `${SITE}: ${found.note}`;
-    if (found?.value) { r[COLUMN] = String(Math.round(found.value)); filled++; }
+    if (found?.value && !r[COLUMN]) { r[COLUMN] = String(Math.round(found.value)); filled++; }
+    // No school rating on Zillow → use Redfin's high school rating (noted in Check Notes)
+    if (found?.hsRating && !r["Zillow HS Rating"]) {
+      r["Zillow HS Rating"] = found.hsRating;
+      r["Check Notes"] = [r["Check Notes"], `HS rating ${found.hsRating} from Redfin (none on Zillow)`].filter(Boolean).join("; ");
+    }
     if (found?.url && !r[LINK_COLUMN]) r[LINK_COLUMN] = found.url;
     if (note) r["Check Notes"] = [r["Check Notes"], note].filter(Boolean).join("; ");
     out.log(

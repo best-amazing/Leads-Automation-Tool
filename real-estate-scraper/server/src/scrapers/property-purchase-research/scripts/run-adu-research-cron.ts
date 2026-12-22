@@ -151,7 +151,11 @@ export function startAduWatchdog(): void {
   logger.info(
     `[adu-cron] Watchdog started — schedule "${SCHEDULE}" (${TIMEZONE}), first run now.`,
   );
-  startDealsJob();
+  // 12/22/2026: deal sourcing is off — every source and lookup in it goes
+  // through Oxylabs (used up until Jan 16). The deals tab is filled with the
+  // browser scripts (scripts/browser-scrape/automated-deal-sourcing) instead.
+  // startDealsJob();
+  void startDealsJob;
   startDailySummary();
 }
 

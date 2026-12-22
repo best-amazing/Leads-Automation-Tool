@@ -175,25 +175,35 @@ export async function runAduResearch(): Promise<void> {
     // searches share a lane so Zillow is never hit from two lanes at once.
     // A cycle used to wait for every site in turn (Zillow last, behind
     // Coldwell Banker's backlog); now it takes about as long as its slowest lane.
+    //
+    // 12/22/2026: only Coldwell Banker runs. The Oxylabs plan is used up until
+    // Jan 16, and the other sites are scraped by hand with the browser scripts
+    // (scripts/browser-scrape). Uncomment a lane to bring a site back.
+    // Oxylabs: Zillow, Zillow creative, Redfin (its Zillow page check),
+    // Craigslist and Propwire. Crexi and CreativeListing don't use it but are
+    // off too, so the server runs Coldwell Banker alone.
     const lanes: Array<[string, Array<() => Promise<AduResearchListing[]>>]> = [
-      ["zillow", [
-        () => runContinuous(zillowCreative),
-        () => runContinuous(zillow),
-      ]],
-      ["coldwell-redfin", [
+      // ["zillow", [
+      //   () => runContinuous(zillowCreative),
+      //   () => runContinuous(zillow),
+      // ]],
+      ["coldwell", [
         () => runContinuous(coldwell, CB_BACKFILL_BATCH_SIZE),
-        () => runContinuous(redfin),
+        // () => runContinuous(redfin),
       ]],
-      ["small-sites", [
-        () => runContinuous(creativeListing),
-        () => runContinuous(craigslist),
-        () => runContinuous(crexi),
-        // Propwire needs a valid sign-in (propwire-session.json); without one it skips itself
-        () => runContinuous(propwire),
-        // () => runContinuous(realtor),
-        // () => runContinuous(offmarket),
-      ]],
+      // ["small-sites", [
+      //   () => runContinuous(creativeListing),
+      //   () => runContinuous(craigslist),
+      //   () => runContinuous(crexi),
+      //   // Propwire needs a valid sign-in (propwire-session.json); without one it skips itself
+      //   () => runContinuous(propwire),
+      //   // () => runContinuous(realtor),
+      //   // () => runContinuous(offmarket),
+      // ]],
     ];
+    // The other scrapers stay constructed (cheap) so the lanes above can be
+    // uncommented without other edits; reference them so the build stays clean.
+    void [zillow, zillowCreative, redfin, creativeListing, craigslist, crexi, propwire, realtor, offmarket];
     const runLane = async ([name, steps]: (typeof lanes)[number]) => {
       const out: AduResearchListing[] = [];
       for (const step of steps) out.push(...(await step()));
