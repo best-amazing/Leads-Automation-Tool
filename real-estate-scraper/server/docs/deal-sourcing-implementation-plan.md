@@ -42,7 +42,7 @@ STAGE 2 · LOOK UP  (estimate sites only, never a deal source)
 │  2b  Redfin · Realtor.com · Propwire  (Zillow passes only)     │
 │      • same address forms; records each site's estimate        │
 └────────────────────────────────────────────────────────────────┘
-          │ pass, ≥ 2 estimates                 │ fail / no match
+          │ pass, ≥ 1 estimate                  │ fail / no match
           ▼                                     ▼
    deals-checked.csv                     rejected (with reason)
                                          needs manual lookup
@@ -105,7 +105,7 @@ All the rules live in one module, `server/scripts/deals/deal-rules.ts`. The impo
 - **Duplex or larger**, with 2+ units and 3+ beds in total. Single-family homes, condos and townhouses are rejected.
 - **Zillow high school rating ≥ 3.**
 - **Off market on Zillow.** Rejected if Zillow's displayed status is For Sale, Active, Pending, Contingent, Foreclosure, Auction, For Rent or Sold (D3).
-- **At least 2 estimates** from Zillow, Redfin, Propwire and Realtor.com.
+- **At least 1 estimate** from Zillow, Redfin, Propwire or Realtor.com (was 2 until 12/22/2026; when Zillow has no Zestimate, another site's is enough).
 - **The source is approved.** Bank-owned, foreclosure, city-owned, land-bank and auction sources are rejected, and so are MLS retail listing sites.
 - **The market is allowed:**
   - Phase 1 markets: Columbus, OH (43xxx) first, then the rest of Ohio (43xxx–45xxx), then Milwaukee, WI (53xxx).
@@ -153,7 +153,7 @@ These run only for rows that passed Zillow, in the same `deals:lookup` run.
 - The parser fills that site's estimate column: Redfin Estimate, the Realtor.com estimate, or the Propwire estimate.
 - Propwire may need a logged-in session for its estimate. If Oxylabs can't reach it, Propwire falls back to `deals-estimates.js` in the browser.
 - The output is `deals-checked.csv`, with every input column plus the Stage 2 columns.
-- Rows with fewer than 2 estimates go to the "needs manual lookup" list, and the console `deals-estimates.js` is used for those.
+- Rows with no estimate go to the "needs manual lookup" list, and the console `deals-estimates.js` is used for those.
 
 ### Phase 3: Deals importer and ranking
 `scripts/deals/import-deals-csv.ts`, run with `npm run deals:import -- "<csv>" [--dry-run]`:

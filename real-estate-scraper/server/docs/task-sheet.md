@@ -12,7 +12,7 @@ The server covers four sheets. Each one is fed by scrapers that fetch pages thro
 |---|---|---|
 | **Tool 1**: "Eddy Property Research Tool 1" | Listings whose description matches an ADU / extra-unit keyword | The server run exists but hasn't been tested since the move to Oxylabs. Results pasted from the browser scripts are still imported by hand (`npm run console:import`) |
 | **Tool 2**: "Eddy Property under200k_Tool2" | Listings under $200k that pass the strict rules | Same as Tool 1: they share one run |
-| **Deals**: Team JED, "Automated Deal Sourcing" tab | Off-market multi-unit deals under $300k that pass the Zillow check, with 2+ estimates, ranked by equity | Works end to end on the server, with one command. It writes to the tab only when asked (`--write`) |
+| **Deals**: Team JED, "Automated Deal Sourcing" tab | Off-market multi-unit deals under $300k that pass the Zillow check, with at least 1 estimate (Zillow, Redfin, Realtor or Propwire), ranked by equity | Works end to end on the server, with one command. It writes to the tab only when asked (`--write`) |
 | **List #5**: Team JED, "Creative Finance Deals - Sheet 5" tab | Single-family homes and duplexes, 4+ beds, 2+ baths, any year and price, high school 3+, with a creative financing keyword (owner financing, land contract, assumable …) | Built 2026-12-18. Fed by every Tool 1/Tool 2 source plus Zillow's own keyword search (core/creative-financing.ts, sources/zillow-creative.scraper.ts) |
 
 Every sheet takes at most 30 new rows a day (`ADU_DAILY_CAP`, deals: `DEALS_DAILY_CAP`). Leads past the cap are written first the next day.

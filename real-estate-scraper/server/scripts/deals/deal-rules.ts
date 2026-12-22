@@ -8,7 +8,9 @@
 //   • duplex or larger, 3+ bedrooms in total
 //   • Zillow high school rating 3 or higher
 //   • off market on Zillow (Zillow's displayed status, taken literally)
-//   • at least 2 estimates from Zillow, Redfin, Realtor.com and Propwire
+//   • at least 1 estimate from Zillow, Redfin, Realtor.com or Propwire (when
+//     Zillow has no Zestimate, one from another site is enough; changed from 2
+//     on 12/22/2026 at the team's request)
 //   • in a target market, from an approved source
 //
 // A rule that can't be checked because a value is missing makes the deal
@@ -25,7 +27,7 @@ import { DealRow, parseMoney, parseNumber } from "./deal-columns";
 export const MAX_ASKING_PRICE = 300_000;
 export const MIN_TOTAL_BEDS = 3;
 export const MIN_HS_RATING = 3;
-export const MIN_ESTIMATES = 2;
+export const MIN_ESTIMATES = 1;
 export const REPAIRS = 50_000;
 export const FLAG_ALL_IN_PCT = 0.86;
 

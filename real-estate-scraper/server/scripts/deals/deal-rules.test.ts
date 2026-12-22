@@ -59,6 +59,9 @@ assert.equal(pickArv({}), undefined, "no estimates");
 
 // ── Qualification ───────────────────────────────────────────────────────────
 assert.equal(qualifyDeal(good).status, "qualified", qualifyDeal(good).failures.join("; "));
+// One estimate is enough, from any site: no Zestimate but a Redfin estimate still qualifies.
+assert.equal(qualifyDeal(with_({ "Zillow Est": "" })).status, "qualified", "Redfin estimate only");
+assert.equal(qualifyDeal(with_({ "Redfin Est": "" })).status, "qualified", "Zillow estimate only");
 
 const rejected: Array<[string, DealRow]> = [
   ["asking at $300,000", with_({ "Asking Price": "300000" })],
@@ -70,7 +73,7 @@ const rejected: Array<[string, DealRow]> = [
   ["sold on Zillow", with_({ "Zillow Status": "Sold" })],
   ["pending on Zillow", with_({ "Zillow Status": "PENDING" })],
   ["for rent on Zillow", with_({ "Zillow Status": "FOR_RENT" })],
-  ["only 1 estimate", with_({ "Redfin Est": "" })],
+  ["no estimates", with_({ "Zillow Est": "", "Redfin Est": "" })],
   ["outside markets (Tennessee)", with_({ State: "TN", Zip: "37201", City: "Nashville", Address: "1 Main St, Nashville, TN 37201" })],
   ["Wisconsin outside 53xxx", with_({ State: "WI", Zip: "54301", City: "Green Bay", Address: "1 Main St, Green Bay, WI 54301" })],
   ["auction source", with_({ Source: "Hubzu auction" })],

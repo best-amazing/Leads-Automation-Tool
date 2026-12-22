@@ -113,6 +113,7 @@ const row = buildCreativeSheetRow({
   price: 189_000,
   yearBuilt: 1925,
   schoolRating: "5/10",
+  deedTransferDate: "2019-06-03",
   description: "4 bed 2 bath. Owner financing with $10,000 down. Call John 614-555-0101.",
 } as any);
 assert.equal(row.length, CREATIVE_SHEET_HEADERS.length);
@@ -128,6 +129,7 @@ assert.equal(col("Matched Keyword(s)"), "owner financing, down payment");
 assert.equal(col("Terms Details"), "Down $10,000");
 assert.equal(col("Phone Number"), "614-555-0101");
 assert.equal(col("Link"), "https://columbus.craigslist.org/reo/d/x/1.html");
+assert.equal(col("Deed Transfer Date"), "2019-06-03");
 
 // Rent is not a payment; a stated payment is
 assert.equal(creativeTerms({ description: "Tenant pays $670/mo. Owner financing." } as any), "");

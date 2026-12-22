@@ -188,6 +188,8 @@ export const CREATIVE_SHEET_HEADERS = [
   "Phone Number",
   "Email address",
   "Link",
+  // Added 12/21/2026, after Link so the older columns keep their place.
+  "Deed Transfer Date",
 ];
 const CREATIVE_LINK_INDEX = CREATIVE_SHEET_HEADERS.indexOf("Link");
 
@@ -229,13 +231,14 @@ export function buildCreativeSheetRow(l: AduResearchListing): any[] {
     phone,
     email,
     l.url || "",
+    l.deedTransferDate || "", // resolved via ATTOM / OGRIP in routeCreative
   ];
 }
 
 /** Column layout of a target: Tool 1/Tool 2 share one, List #5 has its own. */
 function rowFormat(target: SheetTarget): { headers: string[]; build: (l: AduResearchListing) => any[]; linkIndex: number; lastCol: string } {
   if (target === "creative") {
-    return { headers: CREATIVE_SHEET_HEADERS, build: buildCreativeSheetRow, linkIndex: CREATIVE_LINK_INDEX, lastCol: "U" };
+    return { headers: CREATIVE_SHEET_HEADERS, build: buildCreativeSheetRow, linkIndex: CREATIVE_LINK_INDEX, lastCol: "V" };
   }
   return { headers: ADU_SHEET_HEADERS, build: buildAduSheetRow, linkIndex: 21, lastCol: "W" };
 }

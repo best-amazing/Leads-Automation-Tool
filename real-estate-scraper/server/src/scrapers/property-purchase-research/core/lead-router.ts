@@ -85,6 +85,8 @@ async function routeCreative(
   }
   if (!(await tracker.track(listing, "creative"))) return false;
   logger.info(`${tag} List #5 match (${matches.map((m) => m.keyword).join(", ")}): ${listing.address || listing.url}`);
+  // Deed transfer date for List #5's "Deed Transfer Date" column
+  if (!listing.deedTransferDate) await resolvePublicRecords(listing, tag);
   await writer.creative(listing);
   return true;
 }
@@ -154,7 +156,8 @@ async function routeTools(
 
   // Deed date + year built from public records, then the final
   // new-construction check with the most complete year available.
-  await resolvePublicRecords(listing, tag);
+  // (skipped when routeCreative already looked it up for List #5)
+  if (!listing.deedTransferDate) await resolvePublicRecords(listing, tag);
   if (!passesNewConstructionGate(listing)) return false;
 
   let written = false;

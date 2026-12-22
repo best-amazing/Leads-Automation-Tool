@@ -322,8 +322,8 @@
     Address: r.Address, Result: r["Check Result"] ?? "", Zillow: r["Zillow Est"] ?? "", Redfin: r["Redfin Est"] ?? "",
     Realtor: r["Realtor Est"] ?? "", Propwire: r["Propwire Est"] ?? "", Estimates: estimates(r),
   })));
-  const short = rows.filter((r) => (r["Check Result"] ?? "pass") === "pass" && estimates(r) < 2);
-  if (short.length) out.warn(`${T} ${short.length} deal(s) still have fewer than 2 estimates — run this on another site.`);
+  const short = rows.filter((r) => (r["Check Result"] ?? "pass") === "pass" && estimates(r) < 1);
+  if (short.length) out.warn(`${T} ${short.length} deal(s) have no estimate yet — run this on another site.`);
   const tsvCell = (v) => String(v ?? "").replace(/[\t\r\n]+/g, " ");
   const tsv = [COLUMNS.join("\t"), ...rows.map((r) => COLUMNS.map((c) => tsvCell(r[c])).join("\t"))].join("\n");
   try {
