@@ -9,8 +9,15 @@
 //   realtor.com  → "Realtor Est"   (the estimate Realtor.com marks as best)
 //   propwire.com → "Propwire Est"  (Propwire's estimated value; log in first)
 // and the home's page on that site in "Redfin Link" / "Realtor Link" / "Propwire Link".
+//   greatschools.org → "Zillow HS Rating" from the zoned (assigned) high
+//                      school, for "pass" rows Zillow gave no rating
 // On Redfin it also fills "Zillow HS Rating" from Redfin's high school rating
-// when Zillow had none (noted in Check Notes).
+// when Zillow had none (noted in Check Notes). A rating filled here that is
+// under 3/10 turns the row into a "fail", the same rule the Zillow checker uses.
+// The GreatSchools step uses the coordinates the Zillow checker left in Check
+// Notes ("coords 40.297410,-79.540200"); rows without them are geocoded with
+// the Google Maps geocoder the GreatSchools page loads. Run it on a plain
+// greatschools.org page (e.g. https://www.greatschools.org/ohio/).
 //
 // Like the Zillow checker it tries the address as written, then the duplex
 // forms ("798-800 X" → 798, 800; "#1/2" → #1, #2, Unit 1…). Only rows whose
@@ -44,13 +51,15 @@
   const host = location.hostname;
   const SITE = /(^|\.)redfin\.com$/.test(host) ? "redfin"
     : /(^|\.)realtor\.com$/.test(host) ? "realtor"
-    : /(^|\.)propwire\.com$/.test(host) ? "propwire" : null;
+    : /(^|\.)propwire\.com$/.test(host) ? "propwire"
+    : /(^|\.)greatschools\.org$/.test(host) ? "greatschools" : null;
   const T = `[deals-estimates${SITE ? `-${SITE}` : ""}]`;
   if (!SITE) {
-    out.error(`${T} Run this on redfin.com, realtor.com or propwire.com — this tab is ${host}.`);
+    out.error(`${T} Run this on redfin.com, realtor.com, propwire.com or greatschools.org — this tab is ${host}.`);
     return;
   }
-  const COLUMN = { redfin: "Redfin Est", realtor: "Realtor Est", propwire: "Propwire Est" }[SITE];
+  const MIN_HS_RATING = 3; // copy of scripts/deals/deal-rules.ts
+  const COLUMN = { redfin: "Redfin Est", realtor: "Realtor Est", propwire: "Propwire Est", greatschools: "Zillow HS Rating" }[SITE];
   const LINK_COLUMN = { redfin: "Redfin Link", realtor: "Realtor Link", propwire: "Propwire Link" }[SITE];
 
   // ── Columns and parsing (copy of scripts/deals/deal-columns.ts) ───────────
@@ -196,8 +205,15 @@
     return body.data;
   }
   async function realtor(address) {
-    const s = await getJson(`https://parser-external.geo.moveaws.com/suggest?input=${encodeURIComponent(address)}&client_id=rdc-home&limit=5&area_types=address`, { credentials: "omit" });
-    const hit = (s.autocomplete ?? []).find((x) => x.mpr_id && sameHome(address, `${x.line ?? ""} ${x.postal_code ?? ""}`));
+    // The site's own search box endpoint (the old parser-external.geo.moveaws.com
+    // suggest call is now refused cross-origin; checked live 2026-12-23).
+    const s = await getJson("/frontdoor/parser/v1/suggest-filters", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json", "rdc-client-name": "RDC_WEB_SRP_FS_PAGE", "rdc-client-version": "3.0.2515" },
+      body: JSON.stringify({ search_input: { search_term: address.replace(/,/g, " ").replace(/\s+/g, " ").slice(0, 120) }, limit: 5, area_types: ["address"] }),
+    });
+    const hit = (s.data?.location_candidates ?? []).map((c) => c.geo ?? {})
+      .find((x) => x.mpr_id && sameHome(address, `${x.line ?? ""} ${x.postal_code ?? ""}`));
     if (!hit) return null;
     await pause();
     const data = await gql(
@@ -292,6 +308,53 @@
     return { value, url: `https://propwire.com/realestate/${slug}/${hit.id}/property-details`, matched: `${hit.street ?? hit.address ?? ""}, ${hit.city ?? ""}, ${hit.state ?? ""} ${hit.zip ?? ""}`, note: value ? "" : "no Propwire estimate" };
   }
 
+  // ── GreatSchools ──────────────────────────────────────────────────────────
+  // The boundary-map API answers only same-origin requests that carry the
+  // page's CSRF token (checked live 2026-12-23: 403 "Not authorized" without
+  // it). With boundary_level[]=h&extras=boundaries it returns the high school
+  // whose attendance zone holds the point.
+  const coordsOf = (r) => {
+    const m = String(r["Check Notes"] ?? "").match(/coords\s+(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
+    return m ? { lat: Number(m[1]), lon: Number(m[2]), how: "Zillow" } : null;
+  };
+  async function geocode(address) {
+    const Geocoder = window.google?.maps?.Geocoder;
+    if (!Geocoder) return null;
+    const { results } = await new Geocoder().geocode({ address });
+    const hit = results?.[0];
+    if (!hit || !sameHome(address, hit.formatted_address.replace(/,\s*USA$/, ""))) return null;
+    return { lat: hit.geometry.location.lat(), lon: hit.geometry.location.lng(), how: `geocoded, ${hit.geometry.location_type}` };
+  }
+  async function zonedHighSchool(r) {
+    const address = fullAddress(r);
+    const pt = coordsOf(r) ?? (await geocode(address));
+    if (!pt) return { note: "GreatSchools: no coordinates (none from Zillow, geocoder found no match)" };
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
+    if (!csrf) throw new Blocked("no CSRF token on this page — open https://www.greatschools.org/ohio/ and run again");
+    const q = `lat=${pt.lat}&lon=${pt.lon}&version=1&boundary_level%5B%5D=h&extras=boundaries`;
+    const body = await getJson(`/gsr/api/schools/?${q}`, {
+      headers: { "X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", Accept: "application/json" },
+    });
+    const items = (body.items ?? []).filter((s) => /\bh\b/.test(String(s.levelCode ?? "")));
+    const school = items.find((s) => s.schoolType === "public") ?? items[0];
+    if (!school) return { note: `GreatSchools: no zoned high school at ${pt.lat.toFixed(5)},${pt.lon.toFixed(5)}` };
+    const rating = Number(school.rating) > 0 ? `${Number(school.rating)}/10` : "";
+    return { rating, note: `HS: ${school.name}${rating ? ` ${rating}` : " (not rated)"} — GreatSchools zoned school (${pt.how})` };
+  }
+  /** Turns a passing row into a fail when the high school rating just filled is under the minimum. */
+  function applyHsRule(r) {
+    const hs = Number(String(r["Zillow HS Rating"] ?? "").split("/")[0]);
+    if ((r["Check Result"] ?? "pass") === "pass" && hs > 0 && hs < MIN_HS_RATING) {
+      r["Check Result"] = "fail";
+      r["Check Notes"] = [`high school rating ${hs}`, r["Check Notes"]].filter(Boolean).join("; ");
+      return true;
+    }
+    return false;
+  }
+  const dropHsMissingNote = (r) => {
+    r["Check Notes"] = String(r["Check Notes"] ?? "").split("; ").filter((n) => n && !/^HS rating missing/.test(n)).join("; ");
+  };
+
   // ── Run ───────────────────────────────────────────────────────────────────
   if (SITE === "propwire") {
     token = findToken();
@@ -311,7 +374,28 @@
 
   const lookup = { redfin, realtor, propwire }[SITE];
   let filled = 0, stoppedEarly = false;
-  for (const [i, r] of todo.entries()) {
+  if (SITE === "greatschools") {
+    for (const [i, r] of todo.entries()) {
+      const address = fullAddress(r);
+      let found;
+      try {
+        found = await zonedHighSchool(r);
+      } catch (err) {
+        out.error(`${T} ${address}: ${err.message}`);
+        if (err instanceof Blocked) { stoppedEarly = true; break; }
+        found = { note: `GreatSchools error: ${err.message}` };
+      }
+      if (found.rating) { r["Zillow HS Rating"] = found.rating; filled++; dropHsMissingNote(r); }
+      r["Check Notes"] = [r["Check Notes"], found.note].filter(Boolean).join("; ");
+      const failed = applyHsRule(r);
+      out.log(
+        `%c${T} ${i + 1}/${todo.length} ${address}: ${found.rating || "no rating"}${failed ? " → fail" : ""} — ${found.note}`,
+        found.rating && !failed ? "color:green" : "color:#b60",
+      );
+      await sleep(800 + Math.random() * 800);
+    }
+  }
+  for (const [i, r] of (SITE === "greatschools" ? [] : todo).entries()) {
     const address = fullAddress(r);
     let found = null;
     try {
@@ -330,7 +414,9 @@
     // No school rating on Zillow → use Redfin's high school rating (noted in Check Notes)
     if (found?.hsRating && !r["Zillow HS Rating"]) {
       r["Zillow HS Rating"] = found.hsRating;
+      dropHsMissingNote(r);
       r["Check Notes"] = [r["Check Notes"], `HS rating ${found.hsRating} from Redfin (none on Zillow)`].filter(Boolean).join("; ");
+      applyHsRule(r);
     }
     if (found?.url && !r[LINK_COLUMN]) r[LINK_COLUMN] = found.url;
     if (note) r["Check Notes"] = [r["Check Notes"], note].filter(Boolean).join("; ");

@@ -8,7 +8,7 @@ valued on other sites, before the import works out ARV and equity.
 | 1 | `1-update-skiplists/` | Writes the deals already on the tab into the scripts (a command) |
 | 2 | `2-scrape/` | Browser scripts that collect multi-unit candidates under $300k |
 | 3 | `3-zillow-check/` | Checks each candidate on Zillow: status, Zestimate, high school rating |
-| 4 | `4-estimates/` | Adds the Redfin, Realtor.com and Propwire estimates |
+| 4 | `4-estimates/` | Adds the Redfin, Realtor.com and Propwire estimates; run on greatschools.org it fills a missing high school rating from the zoned school |
 | 5 | `5-import/` | Applies the deal rules and adds qualified deals (a command) |
 
 Scripts in `2-scrape/`:

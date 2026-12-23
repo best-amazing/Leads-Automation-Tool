@@ -5,17 +5,16 @@
 // No ADU keyword is required.
 //
 // Usage:
-//   1. Open one of the target Craigslist city sites, e.g.
-//      https://columbus.craigslist.org (not www.craigslist.org).
+//   1. Open https://www.craigslist.org (Craigslist moved every city there;
+//      columbus.craigslist.org now redirects to www.craigslist.org/area/columbus).
 //   2. DevTools → Console → paste this whole file → Enter.
-//   3. It searches that city site only — Craigslist doesn't let one of its
-//      sites read another — and finishes by printing which site to open next.
-//      Repeat on each site you want covered.
+//   3. One run covers every Craigslist area in SITES, in order, through the
+//      search feed the site itself uses (sapi.craigslist.org).
 //   4. It's finished when the console prints "[tool2-craigslist] Done: N
 //      listing(s)". Results print as a table, are copied to the clipboard as
-//      CSV (named after the site), and they're kept
+//      CSV, and they're kept
 //      on window.__tool2CraigslistListings.
-//   5. Import each site's CSV: npm run console:import -- "<CSV file>"
+//   5. Import the CSV: npm run console:import -- "<CSV file>"
 //
 // Craigslist's own search applies the price / beds / baths / sqft limits, so
 // only posts that could qualify are opened. Posts rarely carry a
@@ -29,8 +28,8 @@
 // ─────────────────────────────────────────────────────────────────────────────
 (async () => {
   const out = console;
-  if (!/(^|\.)craigslist\.org$/.test(location.hostname)) {
-    out.error(`This script only works on craigslist.org — you ran it on ${location.hostname}. Open e.g. https://columbus.craigslist.org and paste it again.`);
+  if (location.hostname !== "www.craigslist.org") {
+    out.error(`[tool2-craigslist] Open https://www.craigslist.org and paste the script there (you're on ${location.hostname}).`);
     return;
   }
 
@@ -158,28 +157,45 @@
     return html;
   }
 
-  const searchUrl = (site) => `https://${site}.craigslist.org/search/rea?` + new URLSearchParams({
+  /**
+   * One area's search results from the feed www.craigslist.org itself uses.
+   * The feed pads the results with nearby areas after the first
+   * totalResultCount items; those areas get their own search, so they're cut.
+   */
+  async function searchSite(site) {
+    const url = "https://sapi.craigslist.org/web/v8/postings/search/full?" + new URLSearchParams({
+      batch: "0-0-360-0-0", cat: "rea", searchPath: `area/${site}`, lang: "en", cc: "us",
     max_price: String(C.maxPrice),
     min_bedrooms: String(C.minBeds),
     min_bathrooms: String(C.minBaths),
     minSqft: String(C.minSqft),
-  });
-
-  /** Search results: every layout the server parser knows (static list, 2023+, 2025+ cards, classic rows). */
-  function parseSearch(html, site) {
-    const doc = parseDoc(html);
-    const rows = [...doc.querySelectorAll("li.cl-static-search-result, li[data-pid], div.cl-search-result[data-pid], li.result-row")];
-    return rows.map((el) => {
-      const a = el.querySelector("a[href*='.html']");
-      const href = a?.getAttribute("href");
-      if (!href) return null;
-      const url = new URL(href, `https://${site}.craigslist.org`).href;
-      const id = url.match(/\/(\d+)\.html/)?.[1] ?? url;
-      const title = (el.getAttribute("title") || el.querySelector(".title, .label, .result-title, .posting-title")?.textContent || a.textContent || "").trim();
-      const price = num(el.querySelector(".price, .priceinfo, .result-price")?.textContent);
-      const posted = el.querySelector("time")?.getAttribute("datetime");
-      return { id, url, title, price, posted: posted ? new Date(posted) : undefined };
-    }).filter(Boolean);
+    });
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+    let res;
+    try {
+      res = await fetch(url, { credentials: "include", signal: ctrl.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (res.status === 403) throw new Error("Craigslist blocked the search (HTTP 403). Wait a few minutes and run again.");
+    if (!res.ok) throw new Error(`search HTTP ${res.status}`);
+    const data = (await res.json())?.data;
+    if (!data?.items) throw new Error("search returned no items list (Craigslist changed its feed?)");
+    const { minPostingId = 0, minPostedDate = 0 } = data.decode ?? {};
+    const items = Number.isFinite(data.totalResultCount) ? data.items.slice(0, data.totalResultCount) : data.items;
+    return items.map((it) => {
+      const token = it.find((x) => Array.isArray(x) && x[0] === 13)?.[1];
+      const slug = it.find((x) => Array.isArray(x) && x[0] === 6)?.[1];
+      const title = it.find((x, i) => i > 4 && typeof x === "string" && x.length > 8 && !/^[\w-]{6}$/.test(x)) ?? "";
+      return {
+        id: String(minPostingId + Number(it[0] ?? 0)),
+        url: token && slug ? `https://www.craigslist.org/view/d/${slug}/${token}` : "",
+        title: String(title).trim(),
+        price: num(it[3]),
+        posted: new Date((minPostedDate + Number(it[1] ?? 0)) * 1000),
+      };
+    }).filter((p) => p.url);
   }
 
   /** Post page: description, housing attributes, map pin, address. */
@@ -193,7 +209,13 @@
     const map = doc.querySelector("#map[data-latitude]");
     const ld = (() => { try { return JSON.parse(doc.querySelector("#ld_posting_data")?.textContent ?? "null"); } catch { return null; } })();
     const ldAddr = ld?.address ?? {};
-    const street = doc.querySelector(".mapaddress")?.textContent?.trim() || ldAddr.streetAddress || "";
+    // .mapaddress now ends with a "google map" link; a street needs a house number.
+    // Some posts only give the street in the title ("4409 Newton Road").
+    const STREET_RE = /\b\d{1,6}(?:\s*-\s*\d{1,6})?\s+(?:[NSEW]\.?\s+)?(?:[A-Za-z0-9'.]+\s+){0,3}?(?:st|street|ave|avenue|rd|road|dr|drive|blvd|boulevard|ln|lane|ct|court|pl|place|way|pkwy|parkway|cir|circle|ter|terrace|trl|trail|hwy|highway|pike)\b/i;
+    const mapAddr = (doc.querySelector(".mapaddress")?.textContent ?? "").replace(/\(?\s*google map\s*\)?/gi, "").replace(/\s+/g, " ").trim();
+    // Craigslist prefixes its street field with a short count: "5 - 1183 Lake Forest Dr"
+    const street = [mapAddr, String(ldAddr.streetAddress ?? "").trim()].map((t) => t.replace(/^\d{1,2}\s+-\s+(?=\d)/, "")).find((t) => /^\d+\S*\s+\S/.test(t)) ||
+      (doc.querySelector("#titletextonly")?.textContent ?? "").match(STREET_RE)?.[0]?.trim() || "";
     const zip = String(ldAddr.postalCode ?? "").match(/\d{5}/)?.[0] ||
       (doc.querySelector(".mapaddress")?.textContent ?? "").match(/\b\d{5}\b/)?.[0] || "";
     const city = ldAddr.addressLocality || doc.querySelector(".postingtitletext small, .postingtitle small")?.textContent?.replace(/[()]/g, "").trim() || "";
@@ -214,7 +236,7 @@
   }
 
   // @skiplist-start — generated by `npm run console:skiplists`; don't edit by hand
-  // Listings already in "Eddy Property under200k_Tool2" + dedupe store (2026-12-22 20:06 UTC) — skipped
+  // Listings already in "Eddy Property under200k_Tool2" + dedupe store (2026-12-23 20:11 UTC) — skipped
   const SKIP_KEYS = new Set([
     "a:0 elfinwild|15101", "a:0 larimer|15137", "a:0 tin|15357", "a:00 160th|64620", "a:000 sf|43608", "a:03 51st|48210", "a:1 145th|60426", "a:1 holiday|62801",
     "a:1 malden|15417", "a:1 walter|62960", "a:10 oak|45780", "a:100 chaucer|44035", "a:100 van|50452", "a:1003 hemlock|15943", "a:1003 patricia|64744", "a:1005 pearl|45710",
@@ -743,16 +765,6 @@
   };
   // @skiplist-end
 
-  const here = location.hostname.split(".")[0];
-  const siteIndex = SITES.findIndex(([site]) => site === here);
-  if (siteIndex < 0) {
-    out.error(
-      `[tool2-craigslist] ${location.hostname} isn't one of the target Craigslist sites. Open one of these and paste the script there: ` +
-        SITES.map(([site, st]) => `${site} (${st})`).join(", ") + ` — e.g. https://${SITES[0][0]}.craigslist.org`,
-    );
-    return;
-  }
-
   const found = [];
   const rejected = {};
   const seen = new Set();
@@ -762,15 +774,14 @@
   };
   const cutoff = new Date(Date.now() - LOOKBACK_DAYS * 86_400_000);
 
-  // Only this site: Craigslist pages can't read other Craigslist sites
-  const runSites = [SITES[siteIndex]].filter(([, st]) => !ONLY_STATES.length || ONLY_STATES.includes(st));
-  out.log(`%c[tool2-craigslist] Looking for ${TARGET} listings on ${here}.craigslist.org…`, "font-weight:bold");
+  const runSites = SITES.filter(([, st]) => !ONLY_STATES.length || ONLY_STATES.includes(st));
+  out.log(`%c[tool2-craigslist] Looking for ${TARGET} listings across ${runSites.length} Craigslist area(s)…`, "font-weight:bold");
 
   run: for (const [site, state, zipPrefixes] of runSites) {
     if (found.length >= TARGET) break;
     let posts;
     try {
-      posts = parseSearch(await getHtml(searchUrl(site)), site);
+      posts = await searchSite(site);
     } catch (err) {
       out.error(`[tool2-craigslist] ${site}: ${err.message}`);
       continue;
@@ -794,6 +805,7 @@
         d = parsePost(await getHtml(p.url));
       } catch (err) {
         out.warn(`[tool2-craigslist] post failed (${p.url}): ${err.message}`);
+        if (/blocked/i.test(err.message)) break run;
         reject("post unavailable");
         continue;
       } finally {
@@ -852,13 +864,6 @@
 
   out.log(`%c[tool2-craigslist] Done: ${found.length} listing(s)`, "font-weight:bold");
   out.log("[tool2-craigslist] Rejected by reason:", rejected);
-  const next = SITES[siteIndex + 1];
-  out.log(
-    next
-      ? `%c[tool2-craigslist] Next site: https://${next[0]}.craigslist.org (${next[1]}) — open it and paste the script again.`
-      : "%c[tool2-craigslist] That was the last site on the list.",
-    "font-weight:bold",
-  );
   out.table(rows);
 
   if (rows.length) {

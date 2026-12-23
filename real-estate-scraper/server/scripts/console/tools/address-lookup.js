@@ -185,8 +185,15 @@
     let home = null;
     // 1) Realtor's search-box suggestions give the property id for an address
     try {
-      const s = await (await fetch(`https://parser-external.geo.moveaws.com/suggest?input=${encodeURIComponent(address)}&client_id=rdc-home&limit=5&area_types=address`)).json();
-      const hit = (s.autocomplete ?? []).find((x) => x.mpr_id && sameHome(address, `${x.line ?? ""} ${x.postal_code ?? ""}`));
+      // The site's own search-box endpoint (the old parser-external.geo.moveaws.com
+      // suggest call is refused cross-origin since 2026-12).
+      const s = await (await fetch("/frontdoor/parser/v1/suggest-filters", {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json", "rdc-client-name": "RDC_WEB_SRP_FS_PAGE", "rdc-client-version": "3.0.2515" },
+        body: JSON.stringify({ search_input: { search_term: address.replace(/,/g, " ").replace(/\s+/g, " ").slice(0, 120) }, limit: 5, area_types: ["address"] }),
+      })).json();
+      const hit = (s.data?.location_candidates ?? []).map((c) => c.geo ?? {})
+        .find((x) => x.mpr_id && sameHome(address, `${x.line ?? ""} ${x.postal_code ?? ""}`));
       if (hit) {
         await pause();
         home = (await realtorQuery((d) => `query Home($id: ID!) { home(property_id: $id) { ${HOME(d)} } }`, { id: hit.mpr_id }))?.home ?? null;

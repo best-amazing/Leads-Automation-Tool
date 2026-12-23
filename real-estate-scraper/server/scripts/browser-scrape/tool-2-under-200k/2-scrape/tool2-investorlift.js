@@ -5,20 +5,20 @@
 // keyword is required.
 //
 // Usage:
-//   1. Open https://investorlift.com/marketplace/ and log in.
+//   1. Open https://investorlift.com/buy and log in.
 //   2. DevTools → Console → paste this whole file → Enter.
 //   3. It's finished when the console prints "[il-strict] Done: N listing(s)".
 //      Results print as a table, are copied to the clipboard as CSV, and
 //      they're kept on window.__ilStrictListings.
 //   4. Import: npm run console:import -- "<CSV file>"
 //
-// InvestorLift returns the whole marketplace (~60k deals) in one list request;
-// the description, lot size and half baths come from each deal's detail
-// request, fetched only for deals that pass the list-level checks. Deals have
-// no street address (InvestorLift reveals it only on a per-deal address
+// InvestorLift's site (since 12/2026) lists deals by map area: one request per
+// page of 12 deals, run state by state, with beds, baths, sqft, lot size, year
+// built and the description all in the list, so no per-deal requests. Deals
+// have no street address (InvestorLift reveals it only on a per-deal address
 // request, which notifies the seller and is capped per day), so rows carry
 // "City, County, ST, ZIP" and dedupe on the deal id. No school ratings or HOA
-// fees either — those criteria are checked on the description text only.
+// fees either; those criteria are checked on the description text only.
 //
 // Criteria mirror STRICT_CRITERIA / strictCriteriaFailure in
 // src/scrapers/property-purchase-research/filters/adu-research.scraper.ts and
@@ -38,7 +38,7 @@
     }
   })();
   if (!/(^|\.)investorlift\.com$/.test(location.hostname)) {
-    out.error(`This script only works on investorlift.com — you ran it on ${location.hostname}. Open https://investorlift.com/marketplace/ in this tab, log in and paste it again.`);
+    out.error(`This script only works on investorlift.com — you ran it on ${location.hostname}. Open https://investorlift.com/buy in this tab, log in and paste it again.`);
     return;
   }
 
@@ -46,10 +46,20 @@
   const MAX_PER_STATE = 80; // cap results at 80 per state
   const ONLY_STATES = []; // limit a run to these states, e.g. ["OH"] (empty = all)
   const LOOKBACK_DAYS = 90; // IL_LOOKBACK_DAYS: skip deals published longer ago
-  const DELAY_MS = [800, 1600]; // random pause between detail requests
-  const REQUEST_TIMEOUT_MS = 60_000; // the list response is ~17 MB
+  const DELAY_MS = [800, 1600]; // random pause between list pages
+  const REQUEST_TIMEOUT_MS = 30_000;
+  const MAX_PAGES_PER_STATE = 40; // 12 deals a page
 
-  const API = "/marketplace/api/customer/api/properties";
+  const LIST = "/api/buy/viewport/deals";
+  // Map box per state: [ne_lat, ne_lng, sw_lat, sw_lng]. Boxes overlap their
+  // neighbours; each deal is kept only for the state it is in.
+  const BOXES = {
+    OH: [42.33, -80.52, 38.4, -84.82], IN: [41.77, -84.78, 37.77, -88.1], WI: [47.1, -86.8, 42.49, -92.9],
+    IA: [43.5, -90.14, 40.37, -96.64], IL: [42.51, -87.02, 36.97, -91.51], KY: [39.15, -81.96, 36.5, -89.57],
+    MI: [45.9, -82.1, 41.69, -87.0], PA: [42.27, -77.5, 39.72, -80.52], MO: [40.61, -89.1, 35.99, -95.77],
+    NE: [43.0, -95.31, 40.0, -104.05], KS: [40.0, -94.59, 36.99, -102.05], TN: [36.68, -81.65, 34.98, -90.31],
+    GA: [35.0, -80.84, 30.36, -85.61],
+  };
 
   // Priority order and ZIP rules from TARGET_STATES / STATE_ZIP_PREFIXES.
   // null = any ZIP.
@@ -70,17 +80,10 @@
     newConstructionMinYear: new Date().getFullYear() - 1,
   };
 
-  // InvestorLift property_type_id → label (from /api/customer/api/dictionaries).
-  // Only houses and multi-family are kept; "Attached" is InvestorLift's
-  // catch-all for ordinary houses, so it stays in.
-  const PROPERTY_TYPES = {
-    1: "ATTACHED", 2: "DETACHED", 3: "SEMI_DETACHED", 4: "CONDO", 5: "MULTI_FAMILY",
-    6: "LAND", 7: "DEVELOPMENT", 8: "SINGLE_FAMILY", 9: "TOWNHOUSE", 10: "MANUFACTURED",
-    11: "MOBILE_HOME", 12: "COMMERCIAL", 13: "OFFICE", 14: "RECREATIONAL", 15: "STORAGE",
-    16: "INDUSTRIAL",
-  };
-  const KEPT_TYPES = new Set([1, 2, 3, 5, 8]);
-  const STATUS_AVAILABLE = 2; // status_index: 2 available, 3 pending, 4 sold
+  // InvestorLift property types: single_family, multifamily, townhouse, land, …
+  // Only houses and multi-family are kept.
+  const TYPE_PARAMS = ["single_family", "duplexes", "multifamily"];
+  const KEPT_TYPES = new Set(["single_family", "duplexes", "multifamily"]);
 
   const EXCLUDED_TEXT = [
     [/\b(condo|condominium|townhouse|townhome|mobile home|manufactured home)\b/i, "property type"],
@@ -169,7 +172,7 @@
     try {
       const res = await fetch(url, { credentials: "include", signal: ctrl.signal });
       if (res.status === 401 || res.status === 403) {
-        throw new SessionError("InvestorLift refused the request — log in at https://investorlift.com/marketplace/ in this tab, then run again.");
+        throw new SessionError("InvestorLift refused the request — log in at https://investorlift.com/buy in this tab, then run again.");
       }
       if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
       return await res.json();
@@ -182,7 +185,7 @@
   }
 
   // @skiplist-start — generated by `npm run console:skiplists`; don't edit by hand
-  // Listings already in "Eddy Property under200k_Tool2" + dedupe store (2026-12-22 20:06 UTC) — skipped
+  // Listings already in "Eddy Property under200k_Tool2" + dedupe store (2026-12-23 20:11 UTC) — skipped
   const SKIP_KEYS = new Set([
     "a:0 elfinwild|15101", "a:0 larimer|15137", "a:0 tin|15357", "a:00 160th|64620", "a:000 sf|43608", "a:03 51st|48210", "a:1 145th|60426", "a:1 holiday|62801",
     "a:1 malden|15417", "a:1 walter|62960", "a:10 oak|45780", "a:100 chaucer|44035", "a:100 van|50452", "a:1003 hemlock|15943", "a:1003 patricia|64744", "a:1005 pearl|45710",
@@ -723,93 +726,85 @@
   const zipRules = Object.fromEntries(RUN_STATES);
   out.log(`%c[il-strict] Looking for ${TARGET} listings across ${RUN_STATES.map(([s]) => s).join(", ")}…`, "font-weight:bold");
 
-  let list;
-  try {
-    out.log("[il-strict] Downloading the marketplace list (~17 MB, can take a minute)…");
-    list = await getJson(API);
-  } catch (err) {
-    out.error(`[il-strict] ${err.message}`);
-    return;
+  const deals = new Map();
+  for (const [abbr] of RUN_STATES) {
+    const box = BOXES[abbr];
+    if (!box) continue;
+    for (let page = 1; page <= MAX_PAGES_PER_STATE; page++) {
+      const q = new URLSearchParams({ ne_lat: box[0], ne_lng: box[1], sw_lat: box[2], sw_lng: box[3], asking_price_max: C.maxPrice, page });
+      for (const t of TYPE_PARAMS) q.append("property_type", t);
+      let j;
+      try {
+        j = await getJson(`${LIST}?${q}`);
+      } catch (err) {
+        out.error(`[il-strict] ${abbr} page ${page}: ${err.message}`);
+        if (err instanceof SessionError) return;
+        break;
+      }
+      const batch = j?.deals ?? [];
+      for (const d of batch) if (d?.id && !deals.has(d.id)) deals.set(d.id, d);
+      if (page === 1) out.log(`[il-strict] ${abbr}: ${j?.totalCount ?? "?"} deal(s) in the map area`);
+      if (batch.length < 12 || page * 12 >= (j?.totalCount ?? 0)) break;
+      await pause();
+    }
   }
-  const cols = list.columns ?? [];
-  const deals = Array.isArray(list.data?.[0])
-    ? list.data.map((r) => Object.fromEntries(cols.map((c, i) => [c, r[i]])))
-    : list.data ?? [];
-  out.log(`[il-strict] ${deals.length.toLocaleString()} deal(s) on the marketplace`);
+  out.log(`[il-strict] ${deals.size.toLocaleString()} deal(s) downloaded`);
 
   // Newest first, so a run that hits TARGET keeps the freshest deals
   const cutoff = new Date(Date.now() - LOOKBACK_DAYS * 86_400_000);
   const candidates = [];
-  for (const d of deals) {
-    const state = String(d.state_code ?? "").toUpperCase();
-    if (!(state in zipRules)) continue; // outside the run's states — not counted
-    const zip = String(d.zip ?? "");
-    const url = `https://investorlift.com/marketplace/deal/${d.id}`;
-    const address = [d.city, d.county, state, zip].filter(Boolean).join(", ");
-    if (d.status_index !== STATUS_AVAILABLE) { reject("not available"); continue; }
+  for (const d of deals.values()) {
+    const p = d.property ?? {};
+    const state = String(p.state ?? "").toUpperCase();
+    if (!(state in zipRules)) continue; // outside the run's states, not counted
+    const zip = String(p.zip ?? "").slice(0, 5);
+    const url = `https://investorlift.com/buy/deals/${d.id}`;
+    const county = p.county && p.county !== "null" ? p.county : "";
+    const address = [p.city, county, state, zip].filter(Boolean).join(", ");
+    if (String(d.status ?? "").toLowerCase() !== "available") { reject("not available"); continue; }
     if (typeof alreadyInSheet === "function" && alreadyInSheet(address, zip, url)) { reject("already in sheet"); continue; }
-    if (zipRules[state] && !zipRules[state].some((p) => zip.startsWith(p))) { reject("zip"); continue; }
-    const published = d.published_at ? new Date(d.published_at.replace(" ", "T")) : null;
+    if (zipRules[state] && !zipRules[state].some((pre) => zip.startsWith(pre))) { reject("zip"); continue; }
+    const published = d.published_at ? new Date(d.published_at) : null;
     if (published && published < cutoff) { reject(`older than ${LOOKBACK_DAYS} days`); continue; }
-    if (!KEPT_TYPES.has(d.property_type_id)) { reject(`type ${PROPERTY_TYPES[d.property_type_id] ?? d.property_type_id}`); continue; }
+    const type = String(p.propertyTypeId ?? "");
+    if (!KEPT_TYPES.has(type)) { reject(`type ${type}`); continue; }
+    const a = p.propertyAttributes ?? {};
+    const full = num(a.baths);
+    const half = Number(a.half_baths) || 0;
+    const description = htmlText(d.description);
+    const lot = num(a.lot_size);
+    const fieldLot = lot ? Math.round(/acre/i.test(a.lot_size_unit ?? "") ? lot * 43_560 : lot) : undefined;
+    const textLot = lotFromText(description);
     const l = {
       id: d.id,
       url,
-      title: d.title ?? "",
+      title: "",
+      description,
       address,
       state,
       zip,
-      price: num(d.price),
-      beds: num(d.bedrooms),
-      baths: num(d.bathrooms),
-      sqft: num(d.sq_footage),
-      yearBuilt: num(d.year_built),
-      homeType: PROPERTY_TYPES[d.property_type_id] ?? "",
+      price: num(d.asking_price),
+      beds: num(a.beds),
+      baths: full != null ? full + half / 2 : undefined,
+      sqft: num(a.sq_footage),
+      yearBuilt: num(a.year_built),
+      homeType: type.toUpperCase(),
+      lotSqft: textLot ?? fieldLot,
+      lotNote: textLot ? "from description" : fieldLot ? "seller field only, check" : "",
+      seller: d.seller?.name ?? "",
       published,
       daysOnMarket: published ? Math.max(0, Math.floor((Date.now() - published) / 86_400_000)) : "",
     };
-    // Cheap check on list data before spending a detail request
-    const pre = criteriaFailure(l);
-    if (pre) { reject(pre); continue; }
-    candidates.push(l);
-  }
-  candidates.sort((a, b) => (b.published ?? 0) - (a.published ?? 0));
-  out.log(`[il-strict] ${candidates.length} deal(s) pass the list checks — reading their details…`);
-
-  for (let i = 0; i < candidates.length && found.length < TARGET; i++) {
-    const l = candidates[i];
-    let d;
-    try {
-      d = await getJson(`${API}/${l.id}`);
-    } catch (err) {
-      out.warn(`[il-strict] detail failed (${l.address}): ${err.message}`);
-      if (err instanceof SessionError) break;
-      detailFailures++;
-      reject("detail unavailable");
-      continue;
-    } finally {
-      if ((i + 1) % 10 === 0 || i === candidates.length - 1) out.log(`[il-strict] details ${i + 1}/${candidates.length} — ${found.length} found`);
-      await pause();
-    }
-    d = d?.data ?? d;
-    l.description = htmlText(d.description);
-    l.title = d.title ?? l.title;
-    const full = num(d.bathrooms) ?? l.baths;
-    const half = Number(d.half_bathrooms) || 0;
-    if (full != null) l.baths = full + half / 2;
-    l.beds = num(d.bedrooms) ?? l.beds;
-    l.sqft = num(d.sq_footage) ?? l.sqft;
-    l.yearBuilt = num(d.year_built) ?? l.yearBuilt;
-    const lot = num(d.lot_size);
-    const fieldLot = lot ? Math.round(/acre/i.test(d.lot_size_unit ?? "") ? lot * 43_560 : lot) : undefined;
-    const textLot = lotFromText(`${l.title} ${l.description}`);
-    l.lotSqft = textLot ?? fieldLot;
-    l.lotNote = textLot ? "from description" : fieldLot ? "seller field only — check" : "";
     if (textLot && fieldLot && Math.abs(textLot - fieldLot) / textLot > 0.25) {
       l.lotNote = `from description (lot field said ${(fieldLot / 43560).toFixed(2)} ac)`;
     }
-    l.seller = d.account?.title ?? d.dispositions_manager?.name ?? "";
+    candidates.push(l);
+  }
+  candidates.sort((a, b) => (b.published ?? 0) - (a.published ?? 0));
+  out.log(`[il-strict] ${candidates.length} deal(s) to check against the criteria`);
 
+  for (const l of candidates) {
+    if (found.length >= TARGET) break;
     const fail = criteriaFailure(l);
     if (fail) { reject(fail); continue; }
 
